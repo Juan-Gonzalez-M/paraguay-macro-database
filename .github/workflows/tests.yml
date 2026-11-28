@@ -19,7 +19,7 @@ concurrency:
 
 jobs:
   publication-checks:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
@@ -30,7 +30,7 @@ jobs:
         run: bash checks/run_all.sh
 
   regression-suite:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 60
     env:
       PARAGUAY_MACRO_LIVE_IMF: "0"
