@@ -1,0 +1,5 @@
+frequency_code,frequency,period_pattern,notes
+A,annual,^[0-9]{4}$,SDMX code A. Published TIME_PERIOD YYYY.
+S,semiannual,^[0-9]{4}-S[12]$,SDMX code S. Published TIME_PERIOD YYYY-Sn.
+Q,quarterly,^[0-9]{4}-Q[1-4]$,SDMX code Q. Published TIME_PERIOD YYYY-Qn.
+M,monthly,^[0-9]{4}-M(0[1-9]|1[0-2])$,SDMX code M. Published TIME_PERIOD YYYY-Mnn.

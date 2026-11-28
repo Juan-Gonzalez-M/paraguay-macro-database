@@ -1,0 +1,13 @@
+# Declared tolerances (accepted false positives). Tab-separated:
+# rule	path_regex	line_regex (case-insensitive; for missing_ref it is matched against the reference)	reason
+# A hit is suppressed only if rule, path and line all match. Every row is explained in checks/README.md.
+internal_marker	^(config|scripts|tests|docs)/	(producto|ingreso|ahorro) intern[oa] bruto	National-accounts term (gross domestic product), not an internal-material marker.
+internal_marker	^(config|scripts|tests|docs)/	(mercado|consumo|demanda|deuda|ahorro|cr[eé]dito|financiamiento|gasto|comercio|transporte|turismo|precios?|tasas?|inversi[oó]n|sector|pasivos?|activos?|fuentes?|endeudamiento|bonos?|ventas?|producci[oó]n|absorci[oó]n|ingresos?|econom[ií]a|cuentas?|transferencias?|movimientos?)( [a-záéíóú]+)? intern[oa]s?	Spanish economic label (domestic market, consumption, debt, credit, etc.) copied from source publications.
+internal_marker	^(config|scripts|tests|docs)/	(importaci[oó]n(es)?|bienes|productos?|art[ií]culos?)[^.;]{0,60}uso interno	Spanish trade label "imports/goods for domestic use" copied from source publications.
+# Rows below were added after the trial run (see checks/README.md, tolerance 8).
+internal_marker	^scripts/09_semantics\.R$	uso interno y bajo el r[eé]gimen de turismo	Publisher title fragment of the economic-annex trade tables ("domestic use and tourism regime"), matched verbatim.
+internal_marker	^scripts/14_review_readiness\.R$	\|producto interno\|	Regex alternative that matches gross-domestic-product labels in source titles.
+internal_marker	^worksheet_review\.R$	producto interno bruto	National-accounts term quoted from a source table title (tolerance 2 extended to this top-level script).
+missing_ref	^(README\.md|docs/OPERATIONS\.md|probar\.py)$	^RESULT\.json$	Status file written at run time by the isolated test runner under outputs/isolated_tests/<timestamp>/.
+missing_ref	^tests/testthat/helper-project\.R$	^tests/golden/?$	Optional, git-ignored local comparison fixtures; the tests that need them skip when absent.
+missing_ref	^tests/testthat/test-layout-git-root\.R$	^code\.R$	File the test itself writes inside a temporary directory.

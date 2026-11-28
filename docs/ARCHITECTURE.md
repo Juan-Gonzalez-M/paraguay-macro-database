@@ -1,0 +1,133 @@
+# Architecture
+
+## Design principles
+
+1. **Content determines identity.** A source vintage is `source_id + SHA-256`; execution time is operational metadata only.
+2. **Archive before interpretation.** The exact workbook is stored once by hash before parsed values are committed.
+3. **Fail closed on semantic change.** Curated parsers and reference tables require successful structure guards.
+4. **Separate source observations from meaning.** Raw tables reproduce publications; semantic dimensions document how to interpret source codes and labels.
+5. **Keep mappings visible.** Documented views add semantics without removing the source columns used for the join.
+6. **Never hide discarded or unmapped content.** Parser omissions and mapping coverage are written to quality outputs, and every numeric source cell inside a parsed region must resolve to an observation or to a reviewed classification saying what else it is. A cell nobody has accounted for blocks the release.
+7. **Say which layer an object belongs to.** Tables live in `raw`, `staging`, `canonical` or `audit`; reusable validation marts live in `marts`; stable public interfaces are layer-specific: `catalog` for discovery, `explore` for controlled preliminary use, and `research` for formal admission. See `docs/DATA_MODEL.md`.
+8. **Derive only what the source states, and record the wording.** A measurement field is filled in only where the publisher says the answer in words, and the sentence travels with the value. `not_reviewed` is a real answer and is reported as one.
+9. **A build cannot touch the database it has not been accepted to replace.** The run writes a candidate file; publication is the rename of that file. See below.
+
+## Update sequence
+
+```mermaid
+flowchart TD
+    A[Copy the published database to a build candidate] --> B[Resolve and hash inputs]
+    B --> C[Archive unique source files]
+    C --> D[Inspect worksheets named tables or CSV headers]
+    D --> E{Structure guard passes?}
+    E -- No --> F[Rollback source and flag error]
+    E -- Yes --> G[Read each sheet once and load raw plus semantic layers]
+    G --> H[Validate dates keys totals and mappings]
+    H --> I[Commit source vintage into the candidate]
+    I --> J[Rebuild release-wide derived tables in one transaction]
+    J --> K{Any error-severity flag?}
+    K -- Yes --> L[Retain the candidate for inspection; publish nothing]
+    K -- No --> M[Record the decision and promote inside the candidate]
+    M --> N[Shared governed publisher: verify incumbent, backup, atomic swap, smoke test]
+    N --> O{Smoke test passes?}
+    O -- Yes --> P[Record publication and retain rollback backup]
+    O -- No --> Q[Restore the incumbent automatically]
+```
+
+Each source is processed inside its own transaction. A failed workbook cannot partially replace the corresponding source, and it does not prevent independent sources from loading.
+
+### Why the candidate file exists
+
+Three isolation mechanisms sit inside the database and none of them is sufficient on its own:
+
+- the **per-source transaction**, which stops a half-parsed workbook landing;
+- the **release-wide transaction**, which stops a half-rebuilt derived layer landing;
+- the **decision and pointer**, which stop a failed build withdrawing the published product.
+
+What they cannot stop is a failed build *changing* the published product, because every one of them operates inside the file that *is* the published product. Published views resolve vintages through the source bundle rather than the build, so all builds of one bundle expose the same rows; sources commit one at a time, hundreds of steps before the verdict exists; and the schema migrations' invalidation steps delete published facts before the run has begun. Committed work under a pointer that has not moved is still committed.
+
+So the run and the published database stop being the same bytes. `run_isolated_update()` in `scripts/06_pipeline.R` copies, builds in the copy, and renames it into place only on acceptance. `compact_database.R` uses the same pattern for its own swap.
+
+An accepted candidate deliberately retained by `run_isolated_update(..., publish = FALSE)` may
+later cross that same boundary through `promote_retained_candidate()`. The retained entry point is
+not a second publisher: both callers use `publish_candidate_atomically()` for the incumbent hash
+check, pre-swap backup, marker-protected renames, fresh read-only smoke test, rollback, sidecar,
+build manifest, run log, and durable promotion record. Retained promotion additionally requires a
+hash-pinned `accepted_for_review_*.duckdb` inside the governed candidate directory and verifies its
+accepted decision, active pointer, attempt, source bundle, schema, artifact record, release errors,
+and any supplied release-scope and population identity. It stages identical bytes for the rename,
+so the reviewed candidate remains unchanged and available as evidence.
+
+**The limit, stated rather than implied.** Facts are still not versioned per build. The guarantee is that a build you did not accept cannot have altered the one you did, provable by hashing the file. It is not that an arbitrary past product can be reconstructed from inside one database; that would need a per-build fact namespace and is not attempted.
+
+For `semantic_table` workbooks, raw preservation and semantic extraction share one in-memory list-cell matrix per worksheet. The raw content hash is computed from the same cropped active range used previously, while semantic parsers retain A1-based row and column coordinates. Sheets are processed sequentially, so a workbook with close to a hundred worksheets, such as the economic annex, is never read twice or held in memory as a whole.
+
+The reference workbook is processed first because bank and finance-company views depend on its dimensions. The source registry order is therefore meaningful.
+
+## Input contracts
+
+- `config/source_registry.csv` declares publisher, format, folder, filename pattern, ingestion mode and semantic status.
+- `config/release_input_scope.csv` declares an exhaustive, content-addressed product scope when a
+  release must hold its source population fixed. Every registered source receives one exact-hash
+  `admit` or `defer` decision; an absent source, changed hash, or new registration fails closed.
+  The scope digest is part of that product's source-bundle identity, while the global registry and
+  source-vintage provenance retain their separate meanings.
+- `config/direct_schema.csv` guards the complete worksheet and header sets for bank and finance-company workbooks.
+- `config/reference_schema.csv` guards all fifteen semantic-reference tables by worksheet and column signature; display names are hints only.
+- `config/specs/*.yml` guards the ICC, EVE and FX layouts using anchors and expected tokens.
+- `config/documented_source_contracts.csv` guards semantic-table Excel sources by required sheets, minimum parsed-sheet coverage, observations, lower date bounds, reviewed future horizons and series-disappearance tolerances.
+- `config/sheet_modes.csv` holds reviewed parser-mode overrides, hierarchy status and continuation groups by source and sheet. A continuation group declares that several worksheets are chronological segments of one published series, so they share a series identity while keeping their own lineage.
+- `config/table_status.csv` declares the reviewed research status of every source table (`validated`, `provisional`, `needs_remodeling`, `quarantined`). Only `validated` tables reach `v_research_series`, and a source or worksheet with no declared status blocks the release.
+- `config/long_csv_contracts.csv` guards typed CSV tables by row count, date range, unique key where applicable and required currencies.
+- `config/concept_mappings.csv` contains only reviewed cross-source semantic relationships. Automatic source identities are generated separately and never imply equivalence.
+- `config/missingness_contracts.csv` declares whether absence means a regular-calendar gap, a structurally absent event, a conditional panel row, or an observed-only curve node.
+- `config/panel_resolution.csv` records reviewed canonical rows, exact duplicates, recovered measure splits, and quarantines for direct-panel natural-key collisions.
+- `config/canonical_series.csv` and `config/canonical_series_members.csv` define reviewed economic series and their source members, including effective dates, precedence, and overlap policy. Unsigned proposals are inert.
+
+## Complex workbook normalization
+
+`scripts/03_curate_documented.R` classifies recurring worksheet layouts by the observed period axis, never by sheet position alone. Annex and payment tables use one of eight explicit orientations: horizontal year, horizontal date, horizontal year-quarter, horizontal year-month, vertical date, vertical year, vertical month/year block or vertical quarter/year block. Each observation retains the source sheet, row and column.
+
+Year-like numeric values are not sufficient evidence of a time axis. Four-digit years may carry a narrowly defined publisher footnote suffix, but a candidate row or column must contain an ordered sequence with plausible gaps. This prevents ordinary exchange rates or monetary values in the 1900–2100 range from displacing the actual year labels.
+
+The credit survey, exchange-house bulletin, insurance fiscal years, daily exchange quotations, row-event tables, compensatory sales, monthly CDA maturity panels and daily TCN calendar grids use source-specific parsers because their semantics are richer than orientation alone. The CDA workbook publishes one `Datos al ...` date per worksheet with maturity down rows and institution/measure columns across them; its parser retains those labels and does not infer blank-cell meaning or volume scaling. The TCN workbook publishes months across columns and day numbers down rows in separate annual Compra/Venta worksheets; its parser constructs dates from those three published axes, preserves `ND` only as raw evidence and does not assert currency, unit or cross-year continuity. Row-event identity uses published dimensions first and a value-invariant occurrence lane only when the source omits an operation identifier. Official BIC, entity and currency reference blocks are loaded before observations are joined. The per-sheet outcome is written to `documented_table_catalog`; failure to meet a source contract rolls back that source vintage.
+
+Documented-series identity uses source, worksheet, semantic label path and frequency. Inferred unit and currency are validated attributes rather than key material. A prior-vintage continuity table detects disappeared identities even if source row counts remain unchanged. Positional collision disambiguators are explicitly marked and unresolved additive hierarchy is propagated as a query-visible warning.
+
+Observation construction deliberately separates repeated series metadata from period values. Parsers collect values and coordinates first; unit/scale/currency inference is evaluated over distinct semantic label/title keys and joined back. Identity hashes and participant matches similarly operate over distinct keys. Explicit overrides from specialized parsers always take precedence over inferred metadata.
+
+Long CSVs dispatch through a separate guarded path. They are read as text against an exact header signature, converted with an explicit locale and written at their natural analytical grain. They do not enter the Excel report-cell layer.
+
+Some official exchange-house `.xlsm` worksheets declare Excel row 1,048,576 because of formatted blank cells. XML inspection records both the declared dimension and the bounds containing values, inline strings or formulas. `read_dimensioned_sheet()` reads from A1 only through the last meaningful cell, preserving exact Excel coordinates while preventing million-row allocations.
+
+## Extension rules
+
+A new semantic source must define:
+
+- a stable source identifier and content-vintage policy;
+- exact guards for relevant sheets, tables or structural tokens;
+- period construction, frequency and publication-date inference;
+- separate unit and scale fields;
+- currency, index base, hierarchy and total/component behavior;
+- explicit discard rules;
+- key uniqueness plus at least one range, continuity or accounting check;
+- a real-file smoke-test assertion.
+
+Report-style sources use content-addressed worksheet storage. A new vintage always receives a sheet link, but physical cell rows are written only when the sheet-content hash is new. `report_cells` reconstructs the familiar full-vintage representation as a view.
+
+Concepts from different publishers remain distinct until a documented concordance establishes equivalence. No fuzzy match may silently create an analytical mapping.
+
+## Regression execution boundary
+
+The standard `run_tests.R` entry point delegates to `probar.py`.
+
+- **What it copies.** The runner copies code, contracts and tests into a disposable workspace before
+  invoking testthat. It also copies source inputs and the database when they are present.
+- **What it needs without data.** Without them the suite still runs, and the data-dependent tests
+  skip.
+- **How the copy is protected.** The isolated entry requires both an environment flag and a fixture
+  marker, so tests that rewrite archive metadata operate only on the copy.
+- **How the live area is checked.** The runner compares the SHA-256 of the live database and of the
+  archive manifest before and after execution. A mismatch fails the run.
+
+This test boundary is separate from candidate publication and does not authorize a release.

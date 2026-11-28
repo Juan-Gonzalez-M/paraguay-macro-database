@@ -1,0 +1,25 @@
+# Paths allowed in the public repository and in its git history.
+# One extended regular expression per line, matched against the full
+# repo-relative path (anchored). Anything else in history is a hit.
+^\.gitignore$
+^\.gitattributes$
+^\.Rprofile$
+^README\.md$
+^DATA_SOURCES\.md$
+^LICENSE(\.md|\.txt)?$
+^CITATION\.cff$
+^CHANGELOG\.md$
+^NEWS\.md$
+^CONTRIBUTING\.md$
+^BACKLOG\.md$
+^paraguay-macro-database\.Rproj$
+^renv\.lock$
+^renv/(activate\.R|settings\.json|\.gitignore)$
+^\.github/workflows/[A-Za-z0-9_.-]+\.ya?ml$
+^[A-Za-z0-9_-]+\.(R|py|sh|bat)$
+^(database|input|input_archive|outputs|logs)/\.gitkeep$
+^config/.+
+^scripts/.+
+^tests/.+
+^docs/.+
+^checks/.+

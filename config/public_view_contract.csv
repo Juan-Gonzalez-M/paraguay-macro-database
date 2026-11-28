@@ -1,0 +1,150 @@
+schema_name,object_name,object_type,public_scope,carries_release_boundary,reason,reviewed_by,reviewed_at
+catalog,series,view,current,FALSE,One profile per parser-identified candidate with source metadata coverage mechanical diagnostics reproducible primary review category layer admission and exclusion status lineage retrieval interface and warnings.,platform_contract,2026-09-16
+catalog,series_warnings,view,current,FALSE,Normalized machine-readable limitations for every candidate profile with no default status filtering.,platform_contract,2026-09-13
+catalog,datasets,view,current,FALSE,One governed source dataset per registry entry including special-structure access links coverage provenance status and use limits.,platform_contract,2026-09-13
+catalog,family_readiness,view,current,FALSE,Reproducible family prioritization from current catalogue diagnostics with explicit effort assumptions estimated hours confidence blocks recommendation and target interface.,platform_contract,2026-09-20
+catalog,profile,macro,current,FALSE,Single-candidate catalogue profile lookup by stable parser series identifier.,platform_contract,2026-09-13
+explore,series_catalog,view,current,FALSE,Candidates with a mechanically eligible scalar or dedicated special-structure observation interface while primary review category layer admission status exclusions and warnings remain visible.,platform_contract,2026-09-16
+explore,observations,view,current,FALSE,Current actual scalar observations admitted only by explicit mechanical conditions with review category tier higher-layer exclusion overlap-group warning and lineage on every row.,platform_contract,2026-09-16
+explore,events,view,current,FALSE,Current admitted event and interval candidates kept at event grain with status warning overlap-group fields and lineage on every row; source-specific identity or label holds remain catalogue-only.,platform_contract,2026-09-16
+explore,panel_observations,view,current,FALSE,Current parser-identified entity-panel candidates kept separate from scalar series with their full identity path dimensions status warning and lineage.,platform_contract,2026-09-13
+explore,curve_observations,view,current,FALSE,Current parser-identified curve-panel candidates kept separate from scalar series with status warning and lineage; research.curves remains the certified node interface.,platform_contract,2026-09-13
+explore,series,macro,current,FALSE,Preliminary scalar observation lookup by candidate identifier; only mechanically eligible tiers can return rows.,platform_contract,2026-09-13
+research,dataset_catalog,view,current,FALSE,One governed disposition for every registered source including assurance use restrictions rights and point-in-time limits.,platform_contract,2026-09-08
+research,series_catalog,view,current,FALSE,Source or canonical scalar concepts admitted by either explicit human verification or the separately labelled deterministic certification rule.,platform_contract,2026-09-08
+research,observations_latest_actual,view,current,TRUE,Latest realized scalar observations with normalized periods deterministic precedence and visible assurance.,platform_contract,2026-09-08
+research,observations_latest_statement,view,current,TRUE,Latest publisher statement including non-observed values with status and visible assurance.,platform_contract,2026-09-08
+research,entity_panel,view,current,TRUE,Bank and finance-company statement rows conserved at the declared entity-period-item-source-currency-code-measure grain with currency origin and reporting unit explicit.,platform_contract,2026-09-13
+research,events,view,current,TRUE,Certified event-grain observations kept separate from scalar macroeconomic series.,platform_contract,2026-09-08
+research,curves,view,current,TRUE,Accounted long-format corporate-bond curve nodes with structural assurance labelled on every row.,platform_contract,2026-09-08
+research,transactions,view,current,TRUE,Accounted securities transactions including explicit not-reported volume status and structural assurance.,platform_contract,2026-09-08
+research,quality_flags,view,current,TRUE,Scoped open quality issues from the attempt that produced the active data release.,platform_contract,2026-09-08
+research,observations_as_of,macro,history,FALSE,Point-in-time scalar observations ranked over accepted vintage history by recorded availability; legacy availability remains an inferred upper bound.,platform_contract,2026-09-08
+main,v_certified_research_series,view,reference,FALSE,Internal governed membership carrier joining separate human and automated assurance paths; it carries definitions but no observations.,platform_contract,2026-09-08
+main,v_banks_carteras_documented_all,view,all,FALSE,"Unfiltered twin of the current object of the same name: it sees staged and blocked releases, and exists for the ingestion path and for diagnosis. Not a research interface.",maintainer,2026-08-31
+main,v_banks_credito_actividad_documented_all,view,all,FALSE,"Unfiltered twin of the current object of the same name: it sees staged and blocked releases, and exists for the ingestion path and for diagnosis. Not a research interface.",maintainer,2026-08-31
+main,v_banks_credito_sector_documented_all,view,all,FALSE,"Unfiltered twin of the current object of the same name: it sees staged and blocked releases, and exists for the ingestion path and for diagnosis. Not a research interface.",maintainer,2026-08-31
+main,v_banks_eeff_documented_all,view,all,FALSE,"Unfiltered twin of the current object of the same name: it sees staged and blocked releases, and exists for the ingestion path and for diagnosis. Not a research interface.",maintainer,2026-08-31
+main,v_banks_ratios_documented_all,view,all,FALSE,"Unfiltered twin of the current object of the same name: it sees staged and blocked releases, and exists for the ingestion path and for diagnosis. Not a research interface.",maintainer,2026-08-31
+main,v_financial_carteras_documented_all,view,all,FALSE,"Unfiltered twin of the current object of the same name: it sees staged and blocked releases, and exists for the ingestion path and for diagnosis. Not a research interface.",maintainer,2026-08-31
+main,v_financial_credito_actividad_documented_all,view,all,FALSE,"Unfiltered twin of the current object of the same name: it sees staged and blocked releases, and exists for the ingestion path and for diagnosis. Not a research interface.",maintainer,2026-08-31
+main,v_financial_credito_sector_documented_all,view,all,FALSE,"Unfiltered twin of the current object of the same name: it sees staged and blocked releases, and exists for the ingestion path and for diagnosis. Not a research interface.",maintainer,2026-08-31
+main,v_financial_eeff_documented_all,view,all,FALSE,"Unfiltered twin of the current object of the same name: it sees staged and blocked releases, and exists for the ingestion path and for diagnosis. Not a research interface.",maintainer,2026-08-31
+main,v_financial_ratios_documented_all,view,all,FALSE,"Unfiltered twin of the current object of the same name: it sees staged and blocked releases, and exists for the ingestion path and for diagnosis. Not a research interface.",maintainer,2026-08-31
+main,v_fx_operations_annual_all,view,all,FALSE,"Unfiltered twin of the current object of the same name: it sees staged and blocked releases, and exists for the ingestion path and for diagnosis. Not a research interface.",maintainer,2026-08-31
+main,v_latest_raw_banks_canales_person_all,view,all,FALSE,"Unfiltered twin of the current object of the same name: it sees staged and blocked releases, and exists for the ingestion path and for diagnosis. Not a research interface.",maintainer,2026-08-31
+main,v_latest_raw_banks_carteras_all,view,all,FALSE,"Unfiltered twin of the current object of the same name: it sees staged and blocked releases, and exists for the ingestion path and for diagnosis. Not a research interface.",maintainer,2026-08-31
+main,v_latest_raw_banks_categoria_creditos_all,view,all,FALSE,"Unfiltered twin of the current object of the same name: it sees staged and blocked releases, and exists for the ingestion path and for diagnosis. Not a research interface.",maintainer,2026-08-31
+main,v_latest_raw_banks_credito_actividad_all,view,all,FALSE,"Unfiltered twin of the current object of the same name: it sees staged and blocked releases, and exists for the ingestion path and for diagnosis. Not a research interface.",maintainer,2026-08-31
+main,v_latest_raw_banks_credito_sector_all,view,all,FALSE,"Unfiltered twin of the current object of the same name: it sees staged and blocked releases, and exists for the ingestion path and for diagnosis. Not a research interface.",maintainer,2026-08-31
+main,v_latest_raw_banks_eeff_all,view,all,FALSE,"Unfiltered twin of the current object of the same name: it sees staged and blocked releases, and exists for the ingestion path and for diagnosis. Not a research interface.",maintainer,2026-08-31
+main,v_latest_raw_banks_inhab_all,view,all,FALSE,"Unfiltered twin of the current object of the same name: it sees staged and blocked releases, and exists for the ingestion path and for diagnosis. Not a research interface.",maintainer,2026-08-31
+main,v_latest_raw_banks_ratios_all,view,all,FALSE,"Unfiltered twin of the current object of the same name: it sees staged and blocked releases, and exists for the ingestion path and for diagnosis. Not a research interface.",maintainer,2026-08-31
+main,v_latest_raw_banks_tc_all,view,all,FALSE,"Unfiltered twin of the current object of the same name: it sees staged and blocked releases, and exists for the ingestion path and for diagnosis. Not a research interface.",maintainer,2026-08-31
+main,v_latest_raw_financial_canales_person_all,view,all,FALSE,"Unfiltered twin of the current object of the same name: it sees staged and blocked releases, and exists for the ingestion path and for diagnosis. Not a research interface.",maintainer,2026-08-31
+main,v_latest_raw_financial_carteras_all,view,all,FALSE,"Unfiltered twin of the current object of the same name: it sees staged and blocked releases, and exists for the ingestion path and for diagnosis. Not a research interface.",maintainer,2026-08-31
+main,v_latest_raw_financial_categoria_creditos_all,view,all,FALSE,"Unfiltered twin of the current object of the same name: it sees staged and blocked releases, and exists for the ingestion path and for diagnosis. Not a research interface.",maintainer,2026-08-31
+main,v_latest_raw_financial_credito_actividad_all,view,all,FALSE,"Unfiltered twin of the current object of the same name: it sees staged and blocked releases, and exists for the ingestion path and for diagnosis. Not a research interface.",maintainer,2026-08-31
+main,v_latest_raw_financial_credito_sector_all,view,all,FALSE,"Unfiltered twin of the current object of the same name: it sees staged and blocked releases, and exists for the ingestion path and for diagnosis. Not a research interface.",maintainer,2026-08-31
+main,v_latest_raw_financial_eeff_all,view,all,FALSE,"Unfiltered twin of the current object of the same name: it sees staged and blocked releases, and exists for the ingestion path and for diagnosis. Not a research interface.",maintainer,2026-08-31
+main,v_latest_raw_financial_ratios_all,view,all,FALSE,"Unfiltered twin of the current object of the same name: it sees staged and blocked releases, and exists for the ingestion path and for diagnosis. Not a research interface.",maintainer,2026-08-31
+main,v_latest_raw_financial_tc_all,view,all,FALSE,"Unfiltered twin of the current object of the same name: it sees staged and blocked releases, and exists for the ingestion path and for diagnosis. Not a research interface.",maintainer,2026-08-31
+main,v_publisher_statement_latest_all,view,all,FALSE,"Unfiltered twin of the current object of the same name: it sees staged and blocked releases, and exists for the ingestion path and for diagnosis. Not a research interface.",maintainer,2026-08-31
+main,v_series_catalogue_all,view,all,FALSE,"Unfiltered twin of the current object of the same name: it sees staged and blocked releases, and exists for the ingestion path and for diagnosis. Not a research interface.",maintainer,2026-08-31
+main,v_series_latest_all,view,all,FALSE,"Unfiltered twin of the current object of the same name: it sees staged and blocked releases, and exists for the ingestion path and for diagnosis. Not a research interface.",maintainer,2026-08-31
+main,v_series_observations_all,view,all,FALSE,"Unfiltered twin of the current object of the same name: it sees staged and blocked releases, and exists for the ingestion path and for diagnosis. Not a research interface.",maintainer,2026-08-31
+marts,v_mart_external_accounts_all,view,all,FALSE,"Unfiltered twin of the current object of the same name: it sees staged and blocked releases, and exists for the ingestion path and for diagnosis. Not a research interface.",maintainer,2026-08-31
+marts,v_mart_fiscal_all,view,all,FALSE,"Unfiltered twin of the current object of the same name: it sees staged and blocked releases, and exists for the ingestion path and for diagnosis. Not a research interface.",maintainer,2026-08-31
+marts,v_mart_money_credit_all,view,all,FALSE,"Unfiltered twin of the current object of the same name: it sees staged and blocked releases, and exists for the ingestion path and for diagnosis. Not a research interface.",maintainer,2026-08-31
+marts,v_mart_national_accounts_activity_all,view,all,FALSE,"Unfiltered twin of the current object of the same name: it sees staged and blocked releases, and exists for the ingestion path and for diagnosis. Not a research interface.",maintainer,2026-08-31
+marts,v_mart_prices_all,view,all,FALSE,"Unfiltered twin of the current object of the same name: it sees staged and blocked releases, and exists for the ingestion path and for diagnosis. Not a research interface.",maintainer,2026-08-31
+marts,v_mart_reserves_fx_all,view,all,FALSE,"Unfiltered twin of the current object of the same name: it sees staged and blocked releases, and exists for the ingestion path and for diagnosis. Not a research interface.",maintainer,2026-08-31
+marts,v_mart_trade_all,view,all,FALSE,"Unfiltered twin of the current object of the same name: it sees staged and blocked releases, and exists for the ingestion path and for diagnosis. Not a research interface.",maintainer,2026-08-31
+main,series_as_of_date,macro,history,FALSE,"What a researcher could have known on a given date, realized observations only. History scope: it ranks over every vintage that was ever published, not the ones the active pointer names, so a superseded vintage is still answerable at a cutoff before its replacement.",maintainer,2026-08-31
+main,series_statement_as_of_date,macro,history,FALSE,"The publisher's full statement as of a given date, projections included. History scope, for the same reason as series_as_of_date.",maintainer,2026-08-31
+main,v_banks_carteras_documented,view,current,FALSE,"Publisher-shaped panel joined to reviewed institution, currency and hierarchy dimensions.",maintainer,2026-08-31
+main,v_banks_credito_actividad_documented,view,current,FALSE,"Publisher-shaped panel joined to reviewed institution, currency and hierarchy dimensions.",maintainer,2026-08-31
+main,v_banks_credito_sector_documented,view,current,FALSE,"Publisher-shaped panel joined to reviewed institution, currency and hierarchy dimensions.",maintainer,2026-08-31
+main,v_banks_eeff_documented,view,current,FALSE,"Publisher-shaped panel joined to reviewed institution, currency and hierarchy dimensions.",maintainer,2026-08-31
+main,v_banks_ratios_documented,view,current,FALSE,"Publisher-shaped panel joined to reviewed institution, currency and hierarchy dimensions.",maintainer,2026-08-31
+main,v_bond_curves_latest,view,current,TRUE,Published source surface at its newest accepted vintage.,maintainer,2026-08-31
+main,v_canonical_observations,view,current,FALSE,Observations of reviewed canonical series.,maintainer,2026-08-31
+main,v_canonical_series_catalogue,view,current,FALSE,Catalogue of reviewed canonical series.,maintainer,2026-08-31
+main,v_concept_latest,view,current,FALSE,Reviewed cross-source concepts at their newest accepted value.,maintainer,2026-08-31
+main,v_credit_survey_latest,view,current,FALSE,Published source surface at its newest accepted vintage.,maintainer,2026-08-31
+main,v_documented_series_latest_snapshot,view,current,TRUE,The documented-parser surface at its newest accepted vintage.,maintainer,2026-08-31
+main,v_economic_annex_latest,view,current,FALSE,Published source surface at its newest accepted vintage.,maintainer,2026-08-31
+main,v_exchange_houses_latest,view,current,FALSE,Published source surface at its newest accepted vintage.,maintainer,2026-08-31
+main,v_financial_carteras_documented,view,current,FALSE,"Publisher-shaped panel joined to reviewed institution, currency and hierarchy dimensions.",maintainer,2026-08-31
+main,v_financial_credito_actividad_documented,view,current,FALSE,"Publisher-shaped panel joined to reviewed institution, currency and hierarchy dimensions.",maintainer,2026-08-31
+main,v_financial_credito_sector_documented,view,current,FALSE,"Publisher-shaped panel joined to reviewed institution, currency and hierarchy dimensions.",maintainer,2026-08-31
+main,v_financial_eeff_documented,view,current,FALSE,"Publisher-shaped panel joined to reviewed institution, currency and hierarchy dimensions.",maintainer,2026-08-31
+main,v_financial_ratios_documented,view,current,FALSE,"Publisher-shaped panel joined to reviewed institution, currency and hierarchy dimensions.",maintainer,2026-08-31
+main,v_fx_operations_annual,view,current,TRUE,Annual foreign-exchange operations at the accepted vintage.,maintainer,2026-08-31
+main,v_latest_raw_banks_canales_person,view,current,TRUE,Publisher-shaped panel at its newest accepted vintage.,maintainer,2026-08-31
+main,v_latest_raw_banks_carteras,view,current,TRUE,Publisher-shaped panel at its newest accepted vintage.,maintainer,2026-08-31
+main,v_latest_raw_banks_categoria_creditos,view,current,TRUE,Publisher-shaped panel at its newest accepted vintage.,maintainer,2026-08-31
+main,v_latest_raw_banks_credito_actividad,view,current,TRUE,Publisher-shaped panel at its newest accepted vintage.,maintainer,2026-08-31
+main,v_latest_raw_banks_credito_sector,view,current,TRUE,Publisher-shaped panel at its newest accepted vintage.,maintainer,2026-08-31
+main,v_latest_raw_banks_eeff,view,current,TRUE,Publisher-shaped panel at its newest accepted vintage.,maintainer,2026-08-31
+main,v_latest_raw_banks_inhab,view,current,TRUE,Publisher-shaped panel at its newest accepted vintage.,maintainer,2026-08-31
+main,v_latest_raw_banks_ratios,view,current,TRUE,Publisher-shaped panel at its newest accepted vintage.,maintainer,2026-08-31
+main,v_latest_raw_banks_tc,view,current,TRUE,Publisher-shaped panel at its newest accepted vintage.,maintainer,2026-08-31
+main,v_latest_raw_financial_canales_person,view,current,TRUE,Publisher-shaped panel at its newest accepted vintage.,maintainer,2026-08-31
+main,v_latest_raw_financial_carteras,view,current,TRUE,Publisher-shaped panel at its newest accepted vintage.,maintainer,2026-08-31
+main,v_latest_raw_financial_categoria_creditos,view,current,TRUE,Publisher-shaped panel at its newest accepted vintage.,maintainer,2026-08-31
+main,v_latest_raw_financial_credito_actividad,view,current,TRUE,Publisher-shaped panel at its newest accepted vintage.,maintainer,2026-08-31
+main,v_latest_raw_financial_credito_sector,view,current,TRUE,Publisher-shaped panel at its newest accepted vintage.,maintainer,2026-08-31
+main,v_latest_raw_financial_eeff,view,current,TRUE,Publisher-shaped panel at its newest accepted vintage.,maintainer,2026-08-31
+main,v_latest_raw_financial_ratios,view,current,TRUE,Publisher-shaped panel at its newest accepted vintage.,maintainer,2026-08-31
+main,v_latest_raw_financial_tc,view,current,TRUE,Publisher-shaped panel at its newest accepted vintage.,maintainer,2026-08-31
+main,v_payments_latest,view,current,FALSE,Published source surface at its newest accepted vintage.,maintainer,2026-08-31
+main,v_publisher_statement_latest,view,current,TRUE,"What the publisher currently says, projections included. Not an estimation sample.",maintainer,2026-08-31
+main,v_securities_daily_activity,view,current,FALSE,Daily securities activity aggregated from the accepted transaction surface.,maintainer,2026-08-31
+main,v_securities_transactions_latest,view,current,TRUE,Published source surface at its newest accepted vintage.,maintainer,2026-08-31
+main,v_series_catalogue,view,current,FALSE,"Catalogue of the published series, with coverage.",maintainer,2026-08-31
+main,v_series_latest,view,current,FALSE,"The research default: the newest accepted value per series and period, realized observations only.",maintainer,2026-08-31
+main,v_series_latest_observed,view,current,FALSE,"Deprecated alias of v_series_latest, retained so schema-27 queries keep working.",maintainer,2026-08-31
+main,v_series_observations,view,current,TRUE,The filtered base relation every current observation view descends from.,maintainer,2026-08-31
+marts,v_catalogue_by_grain,view,current,FALSE,Catalogue of the published series of one grain.,maintainer,2026-08-31
+marts,v_catalogue_curve_panel,view,current,FALSE,Catalogue of the published series of one grain.,maintainer,2026-08-31
+marts,v_catalogue_entity_panel,view,current,FALSE,Catalogue of the published series of one grain.,maintainer,2026-08-31
+marts,v_catalogue_event,view,current,FALSE,Catalogue of the published series of one grain.,maintainer,2026-08-31
+marts,v_catalogue_scalar_series,view,current,FALSE,Catalogue of the published series of one grain.,maintainer,2026-08-31
+marts,v_mart_external_accounts,view,current,TRUE,Validated domain mart. Empty until a worksheet is economically reviewed.,maintainer,2026-08-31
+marts,v_mart_fiscal,view,current,TRUE,Validated domain mart. Empty until a worksheet is economically reviewed.,maintainer,2026-08-31
+marts,v_mart_money_credit,view,current,TRUE,Validated domain mart. Empty until a worksheet is economically reviewed.,maintainer,2026-08-31
+marts,v_mart_national_accounts_activity,view,current,TRUE,Validated domain mart. Empty until a worksheet is economically reviewed.,maintainer,2026-08-31
+marts,v_mart_prices,view,current,TRUE,Validated domain mart. Empty until a worksheet is economically reviewed.,maintainer,2026-08-31
+marts,v_mart_reserves_fx,view,current,TRUE,Validated domain mart. Empty until a worksheet is economically reviewed.,maintainer,2026-08-31
+marts,v_mart_trade,view,current,TRUE,Validated domain mart. Empty until a worksheet is economically reviewed.,maintainer,2026-08-31
+marts,v_observation_source_behaviour,view,current,TRUE,"Per-observation workbook provenance: whether the value was read from a row the publisher hid, and how many formulas its worksheet carries.",maintainer,2026-08-31
+marts,v_research_series,view,current,FALSE,The reviewed research surface. Empty by design until series pass economic review.,maintainer,2026-08-31
+marts,v_series_missingness,view,current,TRUE,"Expected periods with no observation, and the reason, for accepted vintages.",maintainer,2026-08-31
+marts,v_series_projections,view,current,FALSE,The after-publication rows on their own.,maintainer,2026-08-31
+main,report_cells,view,diagnostic,FALSE,"Evidence about how the database was built -- cells, reconciliation, provenance, identity migration -- rather than published economic data.",maintainer,2026-08-31
+main,resolve_series_id,macro,diagnostic,FALSE,"Evidence about how the database was built -- cells, reconciliation, provenance, identity migration -- rather than published economic data.",maintainer,2026-08-31
+main,resolve_series_ids,macro,diagnostic,FALSE,"Evidence about how the database was built -- cells, reconciliation, provenance, identity migration -- rather than published economic data.",maintainer,2026-08-31
+main,v_reconciliation_unclassified,view,diagnostic,FALSE,"Evidence about how the database was built -- cells, reconciliation, provenance, identity migration -- rather than published economic data.",maintainer,2026-08-31
+main,v_report_cells_a1,view,diagnostic,FALSE,"Evidence about how the database was built -- cells, reconciliation, provenance, identity migration -- rather than published economic data.",maintainer,2026-08-31
+main,v_series_id_resolution,view,diagnostic,FALSE,"Evidence about how the database was built -- cells, reconciliation, provenance, identity migration -- rather than published economic data.",maintainer,2026-08-31
+main,v_series_id_scalar_resolution,view,diagnostic,FALSE,"Evidence about how the database was built -- cells, reconciliation, provenance, identity migration -- rather than published economic data.",maintainer,2026-08-31
+main,v_series_migration_summary,view,diagnostic,FALSE,"Evidence about how the database was built -- cells, reconciliation, provenance, identity migration -- rather than published economic data.",maintainer,2026-08-31
+main,v_source_provenance,view,diagnostic,FALSE,"Evidence about how the database was built -- cells, reconciliation, provenance, identity migration -- rather than published economic data.",maintainer,2026-08-31
+main,v_source_region_completeness,view,diagnostic,FALSE,"Evidence about how the database was built -- cells, reconciliation, provenance, identity migration -- rather than published economic data.",maintainer,2026-08-31
+main,v_source_region_unreviewed,view,diagnostic,FALSE,"Evidence about how the database was built -- cells, reconciliation, provenance, identity migration -- rather than published economic data.",maintainer,2026-08-31
+main,v_table_reconciliation,view,diagnostic,FALSE,"Evidence about how the database was built -- cells, reconciliation, provenance, identity migration -- rather than published economic data.",maintainer,2026-08-31
+main,v_canonical_membership,view,reference,FALSE,"Describes series, dimensions or their review status. Carries no observation and therefore no release boundary.",maintainer,2026-08-31
+main,v_documented_series_catalogue,view,reference,FALSE,"Describes series, dimensions or their review status. Carries no observation and therefore no release boundary.",maintainer,2026-08-31
+main,v_series_concept_catalogue,view,reference,FALSE,"Describes series, dimensions or their review status. Carries no observation and therefore no release boundary.",maintainer,2026-08-31
+main,v_series_dimension_evidence,view,reference,FALSE,"Describes series, dimensions or their review status. Carries no observation and therefore no release boundary.",maintainer,2026-08-31
+main,v_series_dimensions,view,reference,FALSE,"Describes series, dimensions or their review status. Carries no observation and therefore no release boundary.",maintainer,2026-08-31
+main,v_series_domain,view,reference,FALSE,"Describes series, dimensions or their review status. Carries no observation and therefore no release boundary.",maintainer,2026-08-31
+main,v_series_measurement,view,reference,FALSE,"Describes series, dimensions or their review status. Carries no observation and therefore no release boundary.",maintainer,2026-08-31
+main,v_series_semantic_evidence,view,reference,FALSE,"Describes series, dimensions or their review status. Carries no observation and therefore no release boundary.",maintainer,2026-08-31
+main,v_series_table_status,view,reference,FALSE,"Describes series, dimensions or their review status. Carries no observation and therefore no release boundary.",maintainer,2026-08-31
+main,v_series_review,view,reference,FALSE,"The economic review of a series as an economist recorded it in config/series_review.csv: definition and evidence URI, timing and reference-period convention, stock/flow, unit, scale, currency, valuation, nominal/real, seasonal adjustment, hierarchy role and comparability. Reference rather than current: it describes series, not observations, and carries no vintage.",maintainer,2026-09-01
+main,v_series_observations_history,view,history,TRUE,"The history base relation the as-of macros descend from: every vintage belonging to any accepted data release, which is the population a point-in-time query ranks over. Distinct from v_series_observations, which carries the active-pointer boundary and answers what is published now.",maintainer,2026-09-02
+main,v_series_research,view,current,FALSE,"The research extraction interface: one relation carrying the label, published table title, normalized period bounds, unit, scale, currency and review status beside every value, so interpreting a number does not require joining a staging table. Descends from v_series_observations, which carries the boundary.",maintainer,2026-09-05
+main,v_series_research_all,view,all,FALSE,"Unfiltered twin of the current object of the same name: it sees staged and blocked releases, and exists for the ingestion path and for diagnosis. Not a research interface.",maintainer,2026-09-05
+main,v_series_titles,view,reference,FALSE,"The published table title resolved to one row per series, with the count of distinct titles across vintages. Describes series rather than observations and therefore carries no release boundary.",maintainer,2026-09-05

@@ -1,0 +1,3 @@
+canonical_series_id,series_id,relationship,evidence,proposal_evidence,source_cell,proposed_by,proposed_at,confidence,open_questions
+canon:example:activity_index_sa,example_source:example_sheet:000000000000000000000000,primary,"SYNTHETIC EXAMPLE. EXAMPLE SHEET, seasonally adjusted column.",SYNTHETIC EXAMPLE. The only seasonally adjusted total series of this concept in the catalogue.,example_source/EXAMPLE SHEET,example_drafter,2026-01-01,medium,
+canon:example:headline_inflation_yoy,example_source:example_sheet_2:aaaaaaaaaaaaaaaaaaaaaaaa,primary,"SYNTHETIC EXAMPLE. EXAMPLE SHEET 2, year-on-year variation column.",SYNTHETIC EXAMPLE. The only headline year-on-year series of this concept in the catalogue.,example_source/EXAMPLE SHEET 2,example_drafter,2026-01-01,low,

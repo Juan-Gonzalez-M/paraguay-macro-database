@@ -1,0 +1,51 @@
+source_id,source_label,publisher,source_format,input_folder,file_pattern,allow_multiple,selection_rule,ingest_mode,semantic_status,required
+bank_reference,Referencias Bancos y Financieras,Banco Central del Paraguay,xlsx,input/current/bank_reference,\.(xlsx|xlsm)$,FALSE,manifest,reference,reference_dimension,FALSE
+banks,Boletín Bancos,Banco Central del Paraguay,xlsx,input/current/banks,\.(xlsx|xlsm)$,FALSE,manifest,direct,documented_panel,TRUE
+financial,Boletín Financieras,Banco Central del Paraguay,xlsx,input/current/financial,\.(xlsx|xlsm)$,FALSE,manifest,direct,documented_panel,TRUE
+exchange_houses,Boletín Casas de Cambio,Banco Central del Paraguay,xlsm,input/current/exchange_houses,\.(xlsx|xlsm)$,FALSE,manifest,semantic_table,documented_series,TRUE
+economic_annex,Anexo Estadístico del Informe Económico,Banco Central del Paraguay,xlsx,input/current/economic_annex,\.(xlsx|xlsm)$,FALSE,manifest,semantic_table,documented_series,TRUE
+payments,Boletín Estadístico de Sistemas de Pago,Banco Central del Paraguay,xlsx,input/current/payments,\.(xlsx|xlsm)$,FALSE,manifest,semantic_table,documented_series,TRUE
+eve,Encuesta de Variables Económicas,Banco Central del Paraguay,xlsx,input/current/eve,\.(xlsx|xlsm)$,FALSE,manifest,eve,curated,TRUE
+icc,Índice de Confianza del Consumidor,Banco Central del Paraguay,xlsx,input/current/icc,\.(xlsx|xlsm)$,FALSE,manifest,icc,curated,TRUE
+credit_survey,Situación General del Crédito,Banco Central del Paraguay,xlsx,input/current/credit_survey,\.(xlsx|xlsm)$,FALSE,manifest,semantic_table,documented_series,TRUE
+fx_operations,Histórico Operaciones Cambiarias,Banco Central del Paraguay,xlsx,input/current/fx_operations,\.(xlsx|xlsm)$,FALSE,manifest,fx_operations,curated,TRUE
+liquidity_facility,Administración de Liquidez de Corto Plazo,Banco Central del Paraguay,xlsx,input/current/liquidity_facility,\.(xlsx|xlsm)$,FALSE,manifest,semantic_table,documented_series,TRUE
+direct_investment,Inversión Directa 1995-2024,Banco Central del Paraguay,xlsx,input/current/direct_investment,\.(xlsx|xlsm)$,FALSE,manifest,semantic_table,documented_series,TRUE
+insurance_annex,Anexo Estadístico de Seguros,Superintendencia de Seguros - BCP,xlsx,input/current/insurance_annex,\.(xlsx|xlsm)$,FALSE,manifest,semantic_table,documented_series,TRUE
+bcp_fx_daily,Compra y Venta de Divisas del BCP,Banco Central del Paraguay,xlsx,input/current/bcp_fx_daily,\.(xlsx|xlsm)$,FALSE,manifest,semantic_table,documented_series,TRUE
+exchange_rates,Cotizaciones de Monedas,Banco Central del Paraguay,xlsx,input/current/exchange_rates,\.(xlsx|xlsm)$,FALSE,manifest,semantic_table,documented_series,TRUE
+corporate_bond_curves,Curvas de Bonos Corporativos,Banco Central del Paraguay,csv,input/current/corporate_bond_curves,\.csv$,FALSE,manifest,long_csv,curated_long_format,TRUE
+banking_indicators,Indicadores de Bancarización,Banco Central del Paraguay,xlsx,input/current/banking_indicators,\.(xlsx|xlsm)$,FALSE,manifest,semantic_table,documented_series,TRUE
+financial_indicators,Indicadores Financieros,Banco Central del Paraguay,xlsx,input/current/financial_indicators,\.(xlsx|xlsm)$,FALSE,manifest,semantic_table,documented_series,TRUE
+interbank_market,Mercado Interbancario,Banco Central del Paraguay,xlsx,input/current/interbank_market,\.(xlsx|xlsm)$,FALSE,manifest,semantic_table,documented_series,TRUE
+securities_trades,Negociaciones Bursátiles,Banco Central del Paraguay,csv,input/current/securities_trades,\.csv$,FALSE,manifest,long_csv,curated_long_format,TRUE
+lrm_auctions,Subastas de LRM,Banco Central del Paraguay,xlsx,input/current/lrm_auctions,\.(xlsx|xlsm)$,FALSE,manifest,semantic_table,documented_series,TRUE
+compensatory_fx_sales,Ventas Compensatorias y Complementarias,Banco Central del Paraguay,xlsx,input/current/compensatory_fx_sales,\.(xlsx|xlsm)$,FALSE,manifest,semantic_table,documented_series,TRUE
+cda_curve,Curva de Certificados de Depósitos de Ahorro,Banco Central del Paraguay,xlsx,input/current,^Curva_CDA\.xlsx$,FALSE,manifest,semantic_table,documented_series,TRUE
+tcn_referential_daily,TCN Referencial Diario,Banco Central del Paraguay,xlsx,input/current,^TCN_Referencial_Diario\.xlsx$,FALSE,manifest,semantic_table,documented_series,TRUE
+mef_central_government,Estado de Operaciones del Gobierno - Administración Central,Ministerio de Economía y Finanzas,xlsx,input/current,^MEFP 2001 ADMINISTRACI.*N CENTRAL 2003-2026 serie mensual\.xlsx$,FALSE,manifest,semantic_table,documented_series,TRUE
+ine_ephc,Anexo EPHC 2017-2026,Instituto Nacional de Estadística,xlsx,input/current,^Anexo_EPHC_2017-2026\.xlsx$,FALSE,manifest,semantic_table,documented_series,TRUE
+imf_cpi,IMF Consumer Price Index,International Monetary Fund,csv,input/current/IMF_Data,^Consumer Price Index \(CPI\)(\.sdmx)?\.csv$,FALSE,manifest,imf_wide,imf_provisional,TRUE
+imf_er,IMF Exchange Rates,International Monetary Fund,csv,input/current/IMF_Data,^Exchange Rates \(ER\)(\.sdmx)?\.csv$,FALSE,manifest,imf_wide,imf_provisional,TRUE
+imf_eer,IMF Effective Exchange Rates,International Monetary Fund,csv,input/current/IMF_Data,^Effective Exchange Rate \(EER\)(\.sdmx)?\.csv$,FALSE,manifest,imf_wide,imf_provisional,TRUE
+imf_qnea,IMF National Economic Accounts Quarterly,International Monetary Fund,csv,input/current/IMF_Data,"^National Economic Accounts \(NEA\), Quarterly Data\.csv$",FALSE,manifest,imf_wide,imf_provisional,TRUE
+imf_ctot,IMF Commodity Terms of Trade,International Monetary Fund,csv,input/current/IMF_Data,^Commodity Terms of Trade \(CTOT\)(\.sdmx)?\.csv$,FALSE,manifest,imf_wide,imf_provisional,TRUE
+imf_bop,IMF Balance of Payments,International Monetary Fund,csv,input/current/IMF_Data,^Balance of Payments \(BOP\)(\.sdmx)?\.csv$,FALSE,manifest,imf_wide,imf_provisional,TRUE
+imf_cpi_wca,IMF CPI World and Country Aggregates,International Monetary Fund,csv,input/current/IMF_Data,"^Consumer Price Index \(CPI\), World and Country Aggregates \(CPI_WCA\)\.csv$",FALSE,manifest,imf_wide,imf_provisional,TRUE
+imf_fsibsis,IMF FSI Balance Sheet and Income Statement,International Monetary Fund,csv,input/current/IMF_Data,"^Financial Soundness Indicators \(FSI\), Balance Sheet, Income Statement and Memorandum Series\.csv$",FALSE,manifest,imf_wide,imf_provisional,TRUE
+imf_fsic,IMF FSI Core and Additional Indicators,International Monetary Fund,csv,input/current/IMF_Data,"^Financial Soundness Indicators \(FSI\), Core and Additional Indicators\.csv$",FALSE,manifest,imf_wide,imf_provisional,TRUE
+imf_fsi_metadata,IMF FSI Country Metadata Table 2,International Monetary Fund,csv,input/current/IMF_Data,"^Financial Soundness Indicators \(FSI\), Country Metadata Table 2\.csv$",FALSE,manifest,imf_wide,imf_metadata,TRUE
+imf_iip,IMF International Investment Position,International Monetary Fund,csv,input/current/IMF_Data,^International Investment Position \(IIP\)\.csv$,FALSE,manifest,imf_wide,imf_provisional,TRUE
+imf_il,IMF International Liquidity,International Monetary Fund,csv,input/current/IMF_Data,^International Liquidity \(IL\)\.csv$,FALSE,manifest,imf_wide,imf_provisional,TRUE
+imf_irfcl,IMF International Reserves and Foreign Currency Liquidity,International Monetary Fund,csv,input/current/IMF_Data,^International Reserves and Foreign Currency Liquidity \(IRFCL\)\.csv$,FALSE,manifest,imf_wide,imf_provisional,TRUE
+imf_itg,IMF International Trade in Goods,International Monetary Fund,csv,input/current/IMF_Data,^International Trade in Goods \(ITG\)\.csv$,FALSE,manifest,imf_wide,imf_provisional,TRUE
+imf_mfs_cbs,IMF MFS Central Bank Data,International Monetary Fund,csv,input/current/IMF_Data,"^Monetary and Financial Statistics \(MFS\), Central Bank Data\.csv$",FALSE,manifest,imf_wide,imf_provisional,TRUE
+imf_mfs_dc,IMF MFS Depository Corporations,International Monetary Fund,csv,input/current/IMF_Data,"^Monetary and Financial Statistics \(MFS\), Depository Corporations\.csv$",FALSE,manifest,imf_wide,imf_provisional,TRUE
+imf_mfs_ir,IMF MFS Interest Rate,International Monetary Fund,csv,input/current/IMF_Data,"^Monetary and Financial Statistics \(MFS\), Interest Rate(\.sdmx)?\.csv$",FALSE,manifest,imf_wide,imf_provisional,TRUE
+imf_mfs_ma,IMF MFS Monetary Aggregates,International Monetary Fund,csv,input/current/IMF_Data,"^Monetary and Financial Statistics \(MFS\), Monetary Aggregates\.csv$",FALSE,manifest,imf_wide,imf_provisional,TRUE
+imf_mfs_odc,IMF MFS Other Depository Corporations,International Monetary Fund,csv,input/current/IMF_Data,"^Monetary and Financial Statistics \(MFS\), Other Depository Corporations\.csv$",FALSE,manifest,imf_wide,imf_provisional,TRUE
+imf_pcps,IMF Primary Commodity Price System,International Monetary Fund,csv,input/current/IMF_Data,^Primary Commodity Price System \(PCPS\)\.csv$,FALSE,manifest,imf_wide,imf_global_factor,TRUE
+imf_pi_wca,IMF Production Indexes World and Country Group Aggregates,International Monetary Fund,csv,input/current/IMF_Data,"^Production Indexes, World and Country Group Aggregates\.csv$",FALSE,manifest,imf_wide,imf_staff_aggregate,TRUE
+imf_qgdp_wca,IMF Quarterly GDP World and Country Aggregates,International Monetary Fund,csv,input/current/IMF_Data,"^Quarterly Gross Domestic Product \(GDP\), World and Country Aggregates\.csv$",FALSE,manifest,imf_wide,imf_staff_aggregate,TRUE
+imf_rsui,IMF Reported Social Unrest Index,International Monetary Fund,csv,input/current/IMF_Data,^Reported Social Unrest Index \(RSUI\)\.csv$,FALSE,manifest,imf_wide,imf_experimental,TRUE
+imf_wpfxi,IMF Working Paper Foreign Exchange Intervention,International Monetary Fund,csv,input/current/IMF_Data,^Working Paper Foreign Exchange Intervention \(WPFXI\) A Dataset of Public Data and Proxies(\.sdmx)?\.csv$,FALSE,manifest,imf_wide,imf_research_proxy,TRUE

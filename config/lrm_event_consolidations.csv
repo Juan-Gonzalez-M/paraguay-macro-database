@@ -1,0 +1,3 @@
+source_sheet,component_rows,decision,rate_unit,public_unit_label,evidence_basis,evidence,reviewed_by,reviewed_at
+Subastas 2013,15;21,consolidate_same_day_auction_tenor,PERCENT_PER_ANNUM,percent per annum,maintainer_human_domain_confirmation,"The source rows are two operations performed on the same day; analytical distinction is unnecessary. Add amounts and bid counts, amount-weight average rates, and take available minima/maxima.",maintainer,2026-09-17
+Subastas 2013,17;22,consolidate_same_day_auction_tenor,PERCENT_PER_ANNUM,percent per annum,maintainer_human_domain_confirmation,"The source rows are two operations performed on the same day; analytical distinction is unnecessary. Blank assigned fields on row 22 mean no assignment for that component.",maintainer,2026-09-17

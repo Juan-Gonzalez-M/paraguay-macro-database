@@ -1,0 +1,3 @@
+family,series_count,observation_count,distinct_source_cells,first_period,last_period,value_sum,signature_sha256
+synthetic_monthly_table,3,12,12,2020-01-31,2020-04-30,1338,bbd6199bf789322cebbf7849089aabbdcc6ec8007b5367be9c66711bcd71a96f
+synthetic_daily_grid,2,10,10,2021-03-01,2021-03-05,5070,540fc6871f66a193f8c23e501449cfd46387ee3abfdc9767b87f06a43bc73e92
