@@ -173,11 +173,49 @@ testthat::test_that("a unit override that would apply to nothing blocks instead 
   )
 })
 
-testthat::test_that("the shipped unit override register is a well-formed template", {
+testthat::test_that("the shipped unit override register is well formed", {
   register <- read_unit_override_register(project_test_root)
   testthat::expect_identical(names(register), UNIT_OVERRIDE_COLUMNS)
   # Without a catalogue only the register's own consistency can be checked.
   testthat::expect_equal(nrow(unit_override_problems(register)), 0L)
+})
+
+testthat::test_that("the shipped register carries the reviewed CUADRO 60a and 60c corrections", {
+  # Without them a build from the published economic annex tags the five
+  # real-exchange-rate indices of CUADRO 60c, and the euro, Argentine-peso and
+  # Brazilian-real columns of CUADRO 60a, as prices of US dollars.
+  register <- read_unit_override_register(project_test_root)
+  index <- register[register$source_sheet == "CUADRO 60c", ]
+  testthat::expect_equal(nrow(index), 5L)
+  testthat::expect_true(all(index$source_id == "economic_annex"))
+  testthat::expect_true(all(index$unit_code == "INDEX" & is.na(index$currency)))
+  testthat::expect_true(all(index$index_base == "enero 1995 = 100"))
+  quotes <- register[register$source_sheet == "CUADRO 60a", ]
+  testthat::expect_setequal(quotes$unit_code, c("PYG_PER_EUR", "PYG_PER_ARS", "PYG_PER_BRL"))
+  testthat::expect_setequal(quotes$currency, c("PYG/EUR", "PYG/ARS", "PYG/BRL"))
+  testthat::expect_true(all(grepl("^economic_annex:cuadro_60[ac]:[0-9a-f]{24}$", register$series_id)))
+  # No synthetic placeholder survives in the operative register.
+  testthat::expect_false(any(grepl("SYNTHETIC|example", c(register$evidence, register$source_id))))
+})
+
+testthat::test_that("a correction for a source the build did not load does not block it", {
+  # A build of the reproducible subset (IMF, INE, MEF) loads documented series,
+  # but not the economic annex. The CUADRO 60 corrections then have nothing to
+  # apply to and nothing to miss; blocking the release over them would make that
+  # build impossible. A correction for a source that *is* loaded and whose
+  # series is absent still blocks -- that is the identity-movement guard.
+  register <- read_unit_override_register(project_test_root)
+  other_source <- tibble::tibble(
+    series_id = "ine_ephc:cuadro_1:synthetic", source_id = "ine_ephc", source_sheet = "Cuadro 1"
+  )
+  testthat::expect_equal(nrow(unit_override_problems(register, other_source)), 0L)
+  annex_moved <- tibble::tibble(
+    series_id = "economic_annex:cuadro_60c:moved", source_id = "economic_annex",
+    source_sheet = "CUADRO 60c"
+  )
+  problems <- unit_override_problems(register, annex_moved)
+  testthat::expect_equal(nrow(problems), nrow(register))
+  testthat::expect_match(paste(problems$problem, collapse = " "), "silently apply to nothing")
 })
 
 testthat::test_that("filtering by PYG_PER_USD returns only quotations of the dollar", {

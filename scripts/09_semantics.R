@@ -277,8 +277,14 @@ unit_override_problems <- function(register, known_series = tibble::tibble(
   # register exists to stop. Identity is positional on many worksheets, so a
   # rebuild can move it -- and the reviewer must be told, not quietly ignored.
   if (nrow(known_series)) {
+    # Only for a source this build loaded. A correction for a source it did not
+    # load -- the economic annex, in a build of the IMF, INE and MEF subset --
+    # has nothing to apply to and nothing to miss, and blocking the release over
+    # it would make every such build impossible. A source counts as loaded when
+    # any of its series is in the placement catalogue.
+    loaded <- register$source_id %in% known_series$source_id
     add(
-      !register$series_id %in% known_series$series_id,
+      loaded & !register$series_id %in% known_series$series_id,
       "no series with this id exists, so the correction would silently apply to nothing."
     )
     placed <- merge(
