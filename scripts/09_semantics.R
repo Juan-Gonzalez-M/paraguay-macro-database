@@ -94,7 +94,7 @@ SERIES_SEMANTIC_DERIVATIONS <- list(
 # not_reviewed; the balance tables (Cuadros 4 and 7, "Saldos desglosados ...")
 # still say saldos in their own name and remain stock.
 SERIES_SEMANTIC_EXCLUSIONS <- list(
-  stock_flow = "ponderac(ion|iones) (sobre|por) (los )?saldos?|ponderad[ao]s? (sobre|por) (los )?saldos?"
+  stock_flow = "(ponderac(ion|iones)|ponderad[ao]s?) (sobre|por|de|segun) (el |los |sus )?saldos?"
 )
 
 # --- Economic dimensions ----------------------------------------------------
@@ -2048,7 +2048,7 @@ write_semantic_review_worklist <- function(con, root) {
     "LEFT JOIN (SELECT DISTINCT series_id, source_id, source_sheet FROM",
     project_qualified_name("documented_series_snapshot"), ") n USING (series_id)",
     "LEFT JOIN (SELECT series_id, count(*) AS observations, min(period) AS first_period,",
-    "  max(period) AS last_period FROM", project_qualified_name("fact_series_events"),
+    "  max(period) AS last_period FROM (", latest_series_statement_sql(), ")",
     "  WHERE NOT is_deleted GROUP BY 1) x ON x.series_id = d.series_id",
     "LEFT JOIN main.v_series_table_status t ON t.series_id = d.series_id",
     "  AND t.source_id = n.source_id AND t.source_sheet = n.source_sheet",

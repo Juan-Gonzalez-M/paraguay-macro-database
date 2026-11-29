@@ -443,7 +443,7 @@ write_canonical_core_proposal <- function(con, root, per_concept = 12L) {
       project_qualified_name("documented_series_snapshot"), ") n USING (series_id)",
       "JOIN", project_qualified_name("table_domains"), "t",
       "  ON t.source_id = n.source_id AND t.source_sheet = n.source_sheet",
-      "JOIN", project_qualified_name("fact_series_events"), "f",
+      "JOIN (", latest_series_statement_sql(), ") f",
       "  ON f.series_id = d.series_id AND NOT f.is_deleted",
       "WHERE t.subdomain IN (", subdomains, ")",
       "AND regexp_matches(strip_accents(lower(d.label)),", sql_string(rule$pattern), ")",
@@ -492,7 +492,7 @@ write_duplicate_series_candidates <- function(con, root, minimum_periods = DUPLI
     "         max(abs(f.value)) AS largest_absolute_value,",
     "         md5(string_agg(CAST(f.period AS VARCHAR) || ':' || CAST(f.value AS VARCHAR),",
     "                        '|' ORDER BY f.period)) AS value_signature",
-    "  FROM", project_qualified_name("fact_series_events"), "f",
+    "  FROM (", latest_series_statement_sql(), ") f",
     "  WHERE NOT f.is_deleted GROUP BY 1",
     "  HAVING count(*) >=", as.integer(minimum_periods),
     "), grouped AS (",
@@ -545,7 +545,7 @@ write_duplicate_series_candidates <- function(con, root, minimum_periods = DUPLI
 # check enforces, so this cannot silently align a month onto a quarter.
 canonical_comparison_events_sql <- function() paste(
   "SELECT f.series_id, f.value, f.is_deleted,", series_period_bounds_sql(),
-  "FROM", project_qualified_name("fact_series_events"), "f",
+  "FROM (", latest_series_statement_sql(), ") f",
   "JOIN", project_qualified_name("dim_series"), "d ON d.series_id = f.series_id",
   "LEFT JOIN", project_qualified_name("series_period_bounds"), "b",
   "  ON b.series_id = f.series_id AND b.period = f.period"

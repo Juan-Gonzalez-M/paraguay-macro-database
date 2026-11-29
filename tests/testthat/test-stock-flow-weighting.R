@@ -88,3 +88,23 @@ testthat::test_that("a value set outside the derivation is not withdrawn", {
   result <- stock_flow_of(con)
   testthat::expect_equal(result$stock_flow[result$series_id == "fi:rate_nominal"], "flow")
 })
+
+testthat::test_that("spellings of the weighting phrase are excluded and genuine balances are not", {
+  strip <- function(text) stringr::str_replace_all(
+    normalize_semantic_label(text), SERIES_SEMANTIC_EXCLUSIONS$stock_flow, " "
+  )
+  weighting <- c(
+    "Ponderación sobre saldos", "Ponderación sobre el saldo", "Ponderación de saldos",
+    "ponderada por el saldo", "Tasas ponderadas por saldos", "Ponderaciones según saldos"
+  )
+  for (text in weighting) testthat::expect_false(
+    stringr::str_detect(strip(text), "saldo"), info = text
+  )
+  balances <- c(
+    "Saldos desglosados por plazo y cartera", "Saldo a fin de periodo",
+    "Saldos de depósitos por moneda"
+  )
+  for (text in balances) testthat::expect_true(
+    stringr::str_detect(strip(text), "saldo"), info = text
+  )
+})

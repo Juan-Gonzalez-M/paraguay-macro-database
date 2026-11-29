@@ -286,6 +286,24 @@ accepted_release_vintages_sql <- function() {
   )
 }
 
+# One row per series-period: the newest statement of it, tombstones included.
+#
+# fact_series_events holds each vintage's full statement, so a period restated
+# by three vintages has three events. Anything that counts observations, signs a
+# history or pairs two series period by period has to resolve to one statement
+# first, or a source that happens to have been refreshed more often looks like a
+# longer series with a different signature. The ordering is the one
+# v_series_latest_all uses. Callers filter `NOT is_deleted` themselves, as they
+# did over the raw events. `events` may name an attached copy of the table.
+latest_series_statement_sql <- function(events = project_qualified_name("fact_series_events")) {
+  paste(
+    "SELECT * EXCLUDE (statement_rank) FROM (SELECT e.*, row_number() OVER (",
+    "PARTITION BY e.series_id, e.period",
+    "ORDER BY e.publication_date DESC NULLS LAST, e.vintage_id DESC) AS statement_rank",
+    "FROM", events, "e) WHERE statement_rank = 1"
+  )
+}
+
 # --- A record that survives the process ---------------------------------------
 # `ensure_dirs()` has long created logs/ and nothing has ever written to it: run history lives in DuckDB and in
 # outputs/*_latest.csv, both of which are *inside* the thing being built and both

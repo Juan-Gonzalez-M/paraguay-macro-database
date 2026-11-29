@@ -179,12 +179,14 @@ build_series_id_migration <- function(con, previous_db_path, from_release, to_re
   old_series <- DBI::dbGetQuery(con, paste("SELECT series_id, source_id FROM", attached_table(con, "prev", "dim_series")))
   new_series <- DBI::dbGetQuery(con, paste("SELECT series_id, source_id FROM", attached_table(con, current, "dim_series")))
   old_counts <- DBI::dbGetQuery(con, paste(
-    "SELECT series_id, count(*) AS observations FROM", attached_table(con, "prev", "fact_series_events"),
+    "SELECT series_id, count(*) AS observations FROM (",
+    latest_series_statement_sql(attached_table(con, "prev", "fact_series_events")), ")",
     "WHERE NOT is_deleted GROUP BY 1"
   ))
   new_counts <- DBI::dbGetQuery(con, paste(
-    "SELECT series_id, count(*) AS observations FROM",
-    attached_table(con, current, "fact_series_events"), "WHERE NOT is_deleted GROUP BY 1"
+    "SELECT series_id, count(*) AS observations FROM (",
+    latest_series_statement_sql(attached_table(con, current, "fact_series_events")), ")",
+    "WHERE NOT is_deleted GROUP BY 1"
   ))
 
   # A prior identity with no successor and a new identity with no predecessor
