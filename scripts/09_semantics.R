@@ -84,6 +84,19 @@ SERIES_SEMANTIC_DERIVATIONS <- list(
   )
 )
 
+# Wording that mentions a family's keyword without stating the thing the family
+# records. It is removed from the text before that family's patterns are read.
+#
+# The financial-indicator rate tables close their title with "Ponderación sobre
+# saldos": the rates are weighted by outstanding balances, they are not balances.
+# Read as it stood, `saldo` made 102 interest-rate series stock. A rate is
+# neither a stock nor a flow, so with the phrase removed those series stay
+# not_reviewed; the balance tables (Cuadros 4 and 7, "Saldos desglosados ...")
+# still say saldos in their own name and remain stock.
+SERIES_SEMANTIC_EXCLUSIONS <- list(
+  stock_flow = "ponderac(ion|iones) (sobre|por) (los )?saldos?|ponderad[ao]s? (sobre|por) (los )?saldos?"
+)
+
 # --- Economic dimensions ----------------------------------------------------
 # Requirement: "model product, sector, instrument, currency, counterpart,
 # valuation, seasonal adjustment and transformation as explicit dimensions --
@@ -930,9 +943,12 @@ derive_series_semantics_from_text <- function(con) {
   rows <- list()
   for (field in names(SERIES_SEMANTIC_DERIVATIONS)) {
     values <- SERIES_SEMANTIC_DERIVATIONS[[field]]
-    hits <- vapply(values, function(pattern) stringr::str_detect(haystack, pattern),
-                   logical(length(haystack)))
-    if (is.null(dim(hits))) hits <- matrix(hits, nrow = length(haystack))
+    field_text <- haystack
+    exclusion <- SERIES_SEMANTIC_EXCLUSIONS[[field]]
+    if (!is.null(exclusion)) field_text <- stringr::str_replace_all(field_text, exclusion, " ")
+    hits <- vapply(values, function(pattern) stringr::str_detect(field_text, pattern),
+                   logical(length(field_text)))
+    if (is.null(dim(hits))) hits <- matrix(hits, nrow = length(field_text))
     # An ambiguous label -- one that names two members of the same family -- is
     # not evidence for either of them.
     decided <- rowSums(hits) == 1L
@@ -944,7 +960,7 @@ derive_series_semantics_from_text <- function(con) {
     rows[[field]] <- tibble::tibble(
       series_id = text$series_id[decided], field = field, value = chosen,
       basis = "published_label",
-      evidence = semantic_evidence_snippet(haystack[decided], matched),
+      evidence = semantic_evidence_snippet(field_text[decided], matched),
       derived_at = Sys.time()
     )
   }
@@ -980,6 +996,19 @@ derive_series_semantics_from_text <- function(con) {
     reviewed, by = c("series_id", "field")
   )
   with_project_transaction(con, {
+    # dim_series persists across builds and the write-back below only fills
+    # not_reviewed, so a value an earlier derivation wrote would survive a rule
+    # that no longer supports it. Withdraw the values that came from the derived
+    # rows about to be deleted; reviewed values and values set elsewhere (where
+    # the column does not match the derived row) are left alone.
+    for (field in names(SERIES_SEMANTIC_DERIVATIONS)) {
+      DBI::dbExecute(con, paste0(
+        "UPDATE dim_series SET ", field, " = 'not_reviewed' WHERE EXISTS (",
+        "  SELECT 1 FROM series_semantic_evidence e",
+        "  WHERE e.series_id = dim_series.series_id AND e.field = ", sql_string(field),
+        "  AND e.basis <> 'reviewed' AND e.value = dim_series.", field, ")"
+      ))
+    }
     DBI::dbExecute(con, "DELETE FROM series_semantic_evidence WHERE basis <> 'reviewed'")
     if (nrow(evidence)) DBI::dbWriteTable(con, "series_semantic_evidence", evidence, append = TRUE)
   })

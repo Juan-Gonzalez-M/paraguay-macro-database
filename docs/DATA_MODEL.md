@@ -150,7 +150,9 @@ meaning, and a reviewed series can sit on a worksheet whose cells do not add up.
 required** by `marts.v_research_series` and by every `marts.v_mart_*`.
 
 The gate reads the *basis*, not the value. Derivation from labels does populate fields: a label
-reading `saldo` yields `stock_flow = 'stock'` with `basis = 'published_label'`. So
+reading `saldo` yields `stock_flow = 'stock'` with `basis = 'published_label'` (wording that only
+describes a weighting, such as the rate tables' "Ponderación sobre saldos", is excluded first:
+`SERIES_SEMANTIC_EXCLUSIONS` in `scripts/09_semantics.R`). So
 `validate_research_eligibility_metadata()` raises `research_series_evidence_not_reviewed` when a
 series on the research surface carries an eligibility field with no `series_semantic_evidence` row at
 `basis = 'reviewed'`. A populated column is not a review.
