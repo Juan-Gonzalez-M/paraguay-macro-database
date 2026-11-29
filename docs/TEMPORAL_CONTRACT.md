@@ -100,10 +100,12 @@ sample <- series_wide(
 wrong, and a helper that picked one would be making it silently. Passing `key = "period"` is a hard
 error that explains why.
 
-The same function also refuses two other things, because in both a value would otherwise be chosen
+The same function also refuses three other things, because in each a value would otherwise be chosen
 for you:
 
 - combining frequencies without an explicit alignment rule;
+- aligning an observation whose interval straddles two calendar periods of the target frequency (a
+  July-June fiscal year aligned to annual), since flooring either bound picks a year for it;
 - pivoting a series that has two observations in one normalized period.
 
 ## What the release enforces

@@ -72,4 +72,63 @@ testthat::test_that("a fiscal-year label that disagrees with the period axis sto
   testthat::expect_error(apply_series_period_bounds(con), "fiscal-year")
   con <- fiscal_fixture_database("2023-2024", "2025-06-30")
   testthat::expect_error(apply_series_period_bounds(con), "fiscal-year")
+  # A label outside the pattern reaches the guard rather than a date-conversion error.
+  con <- fiscal_fixture_database("2023 - 2024", "2024-06-30")
+  testthat::expect_error(apply_series_period_bounds(con), "fiscal-year")
+})
+
+testthat::test_that("a fiscal-year row at another frequency is not skipped", {
+  con <- fiscal_fixture_database("2023-2024", "2024-06-30")
+  DBI::dbExecute(con, paste(
+    "UPDATE", project_qualified_name("documented_series_snapshot"), "SET frequency = 'semiannual'"
+  ))
+  testthat::expect_error(apply_series_period_bounds(con), "fiscal-year")
+})
+
+testthat::test_that("two spellings of one exercise in two vintages store one bound", {
+  con <- fiscal_fixture_database("2023-2024", "2024-06-30")
+  DBI::dbExecute(con, paste(
+    "INSERT INTO", project_qualified_name("documented_series_snapshot"),
+    "SELECT * REPLACE ('ins:v2' AS vintage_id, '2023/2024' AS source_period_label)",
+    "FROM", project_qualified_name("documented_series_snapshot")
+  ))
+  testthat::expect_equal(apply_series_period_bounds(con), 1L)
+  testthat::expect_equal(as.Date(DBI::dbGetQuery(con, paste(
+    "SELECT period_start FROM canonical.series_period_bounds"
+  ))$period_start), as.Date("2023-07-01"))
+})
+
+testthat::test_that("series_wide() will not fold a fiscal year into a calendar year", {
+  # Aligning a monthly series to an annual one floors every interval to its
+  # calendar year. A July-June exercise straddles two, so flooring would pair it
+  # with the months of a year it only half covers -- by period_start the
+  # exercise 2023-2024 sits beside calendar 2023, by period_end beside 2024.
+  # Neither is the exercise; the helper must refuse rather than pick one.
+  months <- seq(as.Date("2023-07-01"), by = "month", length.out = 12)
+  long <- tibble::tibble(
+    series_id = c("ins:fy", rep("m:flow", 12)),
+    frequency = c("annual", rep("monthly", 12)),
+    period = c(as.Date("2024-06-30"), months),
+    period_start = c(as.Date("2023-07-01"), months),
+    period_end = c(as.Date("2024-06-30"), seq(as.Date("2023-08-01"), by = "month", length.out = 12) - 1),
+    value = c(100, rep(1, 12))
+  )
+  # The project is sourced, not a package, so the reader is swapped by hand in
+  # the environment series_wide() resolves it from, and restored afterwards.
+  home <- environment(series_wide)
+  original <- get("series_research", envir = home)
+  withr::defer(assign("series_research", original, envir = home))
+  assign("series_research", function(con, series_id, ...) {
+    long[long$series_id %in% series_id, ]
+  }, envir = home)
+  testthat::expect_error(
+    series_wide(NULL, c("ins:fy", "m:flow"), key = "period_start", aggregate = "period_total"),
+    "straddle"
+  )
+  # A calendar-year series with the same monthly series still aligns.
+  long$period_start[[1]] <- as.Date("2024-01-01"); long$period_end[[1]] <- as.Date("2024-12-31")
+  long$period[[1]] <- as.Date("2024-12-31")
+  wide <- series_wide(NULL, c("ins:fy", "m:flow"), key = "period_start", aggregate = "period_total")
+  testthat::expect_equal(wide$`m:flow`, c(6, 6))
+  testthat::expect_equal(wide$`ins:fy`, c(NA, 100))
 })

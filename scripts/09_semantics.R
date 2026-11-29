@@ -866,9 +866,9 @@ insurance_fiscal_year_bounds <- function(con) {
     basis = character(), evidence = character(), derived_at = as.POSIXct(character())
   )
   rows <- DBI::dbGetQuery(con, paste(
-    "SELECT DISTINCT series_id, period, source_period_label",
+    "SELECT DISTINCT series_id, period, source_period_label, frequency",
     "FROM", project_qualified_name("documented_series_snapshot"),
-    "WHERE parser_mode = 'insurance_fiscal_year' AND frequency = 'annual'"
+    "WHERE parser_mode = 'insurance_fiscal_year'"
   ))
   if (!nrow(rows)) return(empty)
   years <- stringr::str_match(
@@ -876,14 +876,27 @@ insurance_fiscal_year_bounds <- function(con) {
   )
   opening <- as.integer(years[, 2]); closing <- as.integer(years[, 3])
   period <- as.Date(rows$period)
-  consistent <- !is.na(opening) & !is.na(closing) & closing == opening + 1L &
-    !is.na(period) & period == as.Date(sprintf("%04d-06-30", closing))
+  # The close is built only where the label parsed, so a label outside the
+  # pattern reaches the guard below instead of failing in date conversion. A
+  # fiscal-year row at any frequency other than annual is equally a parse the
+  # bounds must not skip over.
+  close <- as.Date(rep(NA_character_, nrow(rows)))
+  parsed <- !is.na(closing)
+  close[parsed] <- as.Date(sprintf("%04d-06-30", closing[parsed]))
+  consistent <- parsed & !is.na(opening) & closing == opening + 1L &
+    rows$frequency %in% "annual" & !is.na(period) & period == close
   if (!all(consistent)) stop(
     "Period-bounds guard: ", sum(!consistent), " insurance fiscal-year observation(s) carry a ",
     "label that does not name one exercise closing on the printed date, e.g. ",
     sql_string(rows$source_period_label[!consistent][[1]]), " dated ",
-    format(period[!consistent][[1]]), ".", call. = FALSE
+    format(period[!consistent][[1]]), " at frequency ",
+    sql_string(rows$frequency[!consistent][[1]]), ".", call. = FALSE
   )
+  # Once consistent, the opening is fixed by the printed close, so two spellings
+  # of one exercise in different vintages ("2023-2024", "2023/2024") give the
+  # same bound: keep one row per observation key, as the table requires.
+  keep <- !duplicated(rows[c("series_id", "period")])
+  rows <- rows[keep, , drop = FALSE]; period <- period[keep]; opening <- opening[keep]
   tibble::tibble(
     series_id = rows$series_id, period = period,
     period_start = as.Date(sprintf("%04d-07-01", opening)),

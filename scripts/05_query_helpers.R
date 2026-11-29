@@ -185,6 +185,20 @@ series_wide <- function(con, series_ids, key, aggregate = NULL) {
       "undefined.", call. = FALSE
     )
     aligned_to <- RESEARCH_FREQUENCY_ORDER[max(match(frequencies, RESEARCH_FREQUENCY_ORDER))]
+    # Alignment floors every interval to the calendar period of the target
+    # frequency. An interval that straddles two of them -- a July-June fiscal
+    # year aligned to annual -- has no calendar period to go to: flooring
+    # period_start puts it beside the first year, period_end beside the second,
+    # and either pairs it with months it does not cover.
+    straddling <- research_frequency_floor(long$period_start, aligned_to) !=
+      research_frequency_floor(long$period_end, aligned_to)
+    if (any(straddling)) stop(
+      "Cannot align to ", aligned_to, ": ", sum(straddling), " observation(s) straddle two ",
+      aligned_to, " calendar periods (for example a July-June fiscal year), so there is no ",
+      "calendar period to place them in without choosing one. Affected series: ",
+      paste(unique(long$series_id[straddling]), collapse = ", "),
+      ". Request these series separately and align them with an explicit rule.", call. = FALSE
+    )
     rule <- RESEARCH_AGGREGATION_RULES[[aggregate]]
     long <- long[order(long$series_id, long$period_start, long$period), , drop = FALSE]
     long[[key]] <- research_frequency_floor(long[[key]], aligned_to)
