@@ -45,10 +45,15 @@ connection (`fresh_connection_object_failed`).
 
 ## Statistical series
 
-Curated snapshot tables retain a complete publication by `vintage_id`. `fact_series_events` is
-sparse: a row is added only when a series-period value appears, changes, or disappears from a later
-full-history publication. Disappearances are tombstones (`is_deleted = TRUE`). `series_revisions`
-records the corresponding old and new values.
+Curated snapshot tables retain a complete publication by `vintage_id`. `fact_series_events` holds
+each vintage's full statement: every series-period the vintage publishes is an event of that
+vintage, and a series-period that disappears from a later full-history publication is a tombstone
+(`is_deleted = TRUE`) of the later vintage. `series_revisions` records old and new values only where
+a value changed or disappeared, so an unchanged restatement is not a revision. The statement is
+written in full because a bundle names one vintage per source: replacing a workbook mints a bundle
+without its predecessor, and an unchanged period recorded only in the superseded vintage would drop
+out of every current view. Vintages ingested before this rule may still be sparse; they leave the
+current views only when a later vintage of the same source replaces them, and that vintage is full.
 
 `v_series_latest` selects the newest event of a published vintage, suppresses tombstones and returns
 **realized observations only**. `v_publisher_statement_latest` is the same with the publisher's

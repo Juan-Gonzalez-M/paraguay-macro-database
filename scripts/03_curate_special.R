@@ -81,7 +81,19 @@ write_sparse_series <- function(con, observations, series_meta, item, publicatio
   }
   compared <- observations %>% left_join(previous, by = c("series_id", "period")) %>%
     mutate(changed = is.na(previous_vintage_id) | is.na(previous_value) | abs(value - previous_value) > 1e-12)
-  changed_events <- compared %>% filter(changed) %>% transmute(
+  # Every observation of the vintage gets an event, not only the changed ones.
+  #
+  # A bundle names one vintage per source, so replacing a workbook mints a
+  # bundle without its predecessor, and the current carriers filter events to
+  # the bundle the pointer names. An unchanged period whose only event sat in
+  # the superseded vintage therefore vanished from v_series_latest,
+  # v_series_observations and the catalogue, while the snapshot and the as-of
+  # history still held it. Writing the vintage's whole statement keeps the
+  # current views complete under the existing filter, and lets the as-of
+  # ranking resolve any vintage on its own whatever order the files were
+  # ingested in. Revisions and tombstones are still recorded only where the
+  # value changed or disappeared.
+  vintage_events <- compared %>% transmute(
     series_id, period, value, vintage_id = item$vintage_id,
     publication_date = as.Date(publication_date),
     value_hash = vapply(paste(series_id, period, format(value, digits = 17), sep = "|"), digest::digest, character(1), algo = "sha256", serialize = FALSE),
@@ -95,7 +107,7 @@ write_sparse_series <- function(con, observations, series_meta, item, publicatio
       value_hash = vapply(paste(series_id, period, "<deleted>", sep = "|"), digest::digest, character(1), algo = "sha256", serialize = FALSE),
       is_deleted = TRUE, source_file = item$source_file
     )
-  events <- bind_rows(changed_events, removed)
+  events <- bind_rows(vintage_events, removed)
   if (nrow(events)) DBI::dbWriteTable(
     con, "fact_series_events", attach_surrogate_keys(con, events), append = TRUE
   )

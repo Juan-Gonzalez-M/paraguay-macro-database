@@ -2211,13 +2211,26 @@ validate_availability_quality <- function(con, release_id) {
 # warning with a worklist, and an error only where it reaches a research
 # surface, which is where a wrong lag would actually reach an estimate.
 validate_temporal_contract <- function(con, release_id, root = NULL) {
-  if (!database_object_exists(con, "v_series_observations")) return(invisible(FALSE))
+  if (!database_object_exists(con, "v_series_observations_all")) return(invisible(FALSE))
   scalar <- function(sql) DBI::dbGetQuery(con, sql)$n[[1]]
+  # The release being judged, not the one published.
+  #
+  # This read main.v_series_observations, which follows the active pointer. The
+  # gate runs inside the candidate before the pointer moves, so it judged the
+  # previously accepted product: a defect the candidate introduced passed, a
+  # clean candidate was blamed for the published one, and a first build -- no
+  # pointer at all -- checked nothing. The candidate's own vintages are the ones
+  # release_sources names for this release_id.
+  candidate <- paste0(
+    "(SELECT * FROM main.v_series_observations_all WHERE vintage_id IN (",
+    "SELECT vintage_id FROM ", project_qualified_name("release_sources"),
+    " WHERE release_id = ", sql_string(release_id), "))"
+  )
   gate <- function(check_name, detail) insert_quality_flag(
     con, release_id, "error", check_name, NA_character_, detail
   )
   unordered <- scalar(paste(
-    "SELECT count(*) AS n FROM main.v_series_observations",
+    "SELECT count(*) AS n FROM", candidate, "o",
     "WHERE period_start IS NULL OR period_end IS NULL",
     "   OR period_end < period_start OR period < period_start OR period > period_end"
   ))
@@ -2228,7 +2241,7 @@ validate_temporal_contract <- function(con, release_id, root = NULL) {
     "carry one."
   ))
   duplicated_keys <- scalar(paste(
-    "SELECT count(*) AS n FROM (SELECT 1 FROM main.v_series_observations",
+    "SELECT count(*) AS n FROM (SELECT 1 FROM", candidate, "o",
     "WHERE NOT is_deleted GROUP BY series_id, period_start HAVING count(*) > 1)"
   ))
   if (duplicated_keys) gate("temporal_canonical_key_duplicated", paste0(
@@ -2243,7 +2256,7 @@ validate_temporal_contract <- function(con, release_id, root = NULL) {
     "  SELECT o.series_id, o.frequency, o.period,",
     "    CASE WHEN day(o.period) = 1 THEN 'month_start'",
     "         WHEN day(o.period) >= 28 THEN 'month_end' ELSE 'other' END AS convention",
-    "  FROM main.v_series_observations o",
+    "  FROM", candidate, "o",
     "  WHERE o.frequency IN ('monthly', 'monthly_survey') AND NOT o.is_deleted",
     ")",
     "SELECT o.series_id, count(DISTINCT o.convention) AS conventions,",
