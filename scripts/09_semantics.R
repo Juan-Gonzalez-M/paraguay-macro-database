@@ -831,6 +831,7 @@ apply_series_period_bounds <- function(con) {
     series_id = character(), period = as.Date(character()), period_start = as.Date(character()),
     basis = character(), evidence = character(), derived_at = as.POSIXct(character())
   )
+  bounds <- dplyr::bind_rows(bounds, insurance_fiscal_year_bounds(con))
   # An interval that closes before it opens would be a publication error the
   # parser must not paper over; documented_month_interval() already refuses one,
   # so reaching here with a start after the period means the label and the
@@ -844,6 +845,49 @@ apply_series_period_bounds <- function(con) {
                  table = "series_period_bounds"), bounds, append = TRUE
   )
   invisible(nrow(bounds))
+}
+
+# The insurance annex heads each row "Ejercicio 2023-2024" and the parser dates
+# it to the close of that exercise, 30 June 2024, at frequency `annual`. The
+# frequency rule alone would read it as the calendar year 2024, which shares only
+# half a year with the exercise. The label names both years, so the opening date
+# -- 1 July of the first -- is stored, and series_period_bounds_sql() closes the
+# interval one year later. A label that does not name one exercise ending on the
+# printed date is a parse the bounds must not paper over: it stops the release.
+insurance_fiscal_year_bounds <- function(con) {
+  empty <- tibble::tibble(
+    series_id = character(), period = as.Date(character()), period_start = as.Date(character()),
+    basis = character(), evidence = character(), derived_at = as.POSIXct(character())
+  )
+  rows <- DBI::dbGetQuery(con, paste(
+    "SELECT DISTINCT series_id, period, source_period_label",
+    "FROM", project_qualified_name("documented_series_snapshot"),
+    "WHERE parser_mode = 'insurance_fiscal_year' AND frequency = 'annual'"
+  ))
+  if (!nrow(rows)) return(empty)
+  years <- stringr::str_match(
+    trimws(rows$source_period_label), "^((?:19|20)[0-9]{2})[-/]((?:19|20)[0-9]{2})$"
+  )
+  opening <- as.integer(years[, 2]); closing <- as.integer(years[, 3])
+  period <- as.Date(rows$period)
+  consistent <- !is.na(opening) & !is.na(closing) & closing == opening + 1L &
+    !is.na(period) & period == as.Date(sprintf("%04d-06-30", closing))
+  if (!all(consistent)) stop(
+    "Period-bounds guard: ", sum(!consistent), " insurance fiscal-year observation(s) carry a ",
+    "label that does not name one exercise closing on the printed date, e.g. ",
+    sql_string(rows$source_period_label[!consistent][[1]]), " dated ",
+    format(period[!consistent][[1]]), ".", call. = FALSE
+  )
+  tibble::tibble(
+    series_id = rows$series_id, period = period,
+    period_start = as.Date(sprintf("%04d-07-01", opening)),
+    basis = "published_fiscal_year_label",
+    evidence = paste0(
+      "The published exercise ", sql_string(rows$source_period_label),
+      " runs from 1 July to 30 June; the parser dates it to its close."
+    ),
+    derived_at = Sys.time()
+  )
 }
 
 # --- Derivation from published text -----------------------------------------

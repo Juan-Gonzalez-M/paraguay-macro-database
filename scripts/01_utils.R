@@ -1168,9 +1168,13 @@ SOURCE_SELECTION_RULES <- c("manifest", "newest_mtime")
 # whichever day the publisher printed, so a join on them cannot silently lose
 # observations or shift a lag by a month.
 #
-# A stored bound wins over a derived one. Only an irregular published interval
-# has one -- CUADRO 11 publishes 83 of them, where no frequency implies "in
-# force from 1 January to 30 June 1980" -- so this changes nothing for a series
+# A stored bound wins over a derived one. Two published shapes have one. An
+# irregular published interval -- CUADRO 11 publishes 83 of them, where no
+# frequency implies "in force from 1 January to 30 June 1980". And a fiscal year
+# -- the insurance annex's "Ejercicio 2023-2024", which closes on 30 June 2024
+# and is not the calendar year 2024. For an annual observation with a stored
+# opening date the closing date is one year later less a day; every other
+# frequency keeps its derived closing date, so this changes nothing for a series
 # whose frequency already says what its interval is.
 #
 # Nothing here manufactures a daily interpretation of a lower-frequency
@@ -1191,9 +1195,7 @@ series_period_bounds_sql <- function(fact = "f", series = "d", stored = "b") {
     "  WHEN 'monthly_survey' THEN date_trunc('month',", period, ")",
     "  ELSE", period, "END"
   )
-  paste(
-    if (is.null(stored_start)) paste(start_expression, "AS period_start,")
-    else paste("coalesce(", stored_start, ",", start_expression, ") AS period_start,"),
+  end_expression <- paste(
     "CASE", frequency,
     "  WHEN 'annual' THEN date_trunc('year',", period, ") + INTERVAL 1 YEAR - INTERVAL 1 DAY",
     "  WHEN 'semiannual' THEN CASE WHEN month(", period, ") <= 6",
@@ -1202,7 +1204,19 @@ series_period_bounds_sql <- function(fact = "f", series = "d", stored = "b") {
     "  WHEN 'quarterly' THEN date_trunc('quarter',", period, ") + INTERVAL 3 MONTH - INTERVAL 1 DAY",
     "  WHEN 'monthly' THEN last_day(", period, ")",
     "  WHEN 'monthly_survey' THEN last_day(", period, ")",
-    "  ELSE", period, "END AS period_end"
+    "  ELSE", period, "END"
+  )
+  # A fiscal year stores its opening date and its close follows from it. Only an
+  # annual observation with a stored bound takes this branch.
+  if (!is.null(stored_start)) end_expression <- paste(
+    "CASE WHEN", frequency, "= 'annual' AND", stored_start, "IS NOT NULL",
+    "THEN", stored_start, "+ INTERVAL 1 YEAR - INTERVAL 1 DAY",
+    "ELSE", end_expression, "END"
+  )
+  paste(
+    if (is.null(stored_start)) paste(start_expression, "AS period_start,")
+    else paste("coalesce(", stored_start, ",", start_expression, ") AS period_start,"),
+    end_expression, "AS period_end"
   )
 }
 

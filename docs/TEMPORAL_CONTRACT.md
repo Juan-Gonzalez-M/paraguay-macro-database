@@ -47,12 +47,17 @@ publisher printed.
 ## The interval, per frequency
 
 `period_start` and `period_end` are derived from the series' declared frequency. The exception is a
-publisher that states an irregular interval which the parser stores
-(`canonical.series_period_bounds`). A stored bound always wins.
+publisher that states an interval the frequency cannot imply, whose opening date is stored in
+`canonical.series_period_bounds`. A stored bound always wins. Two shapes have one:
+
+- an irregular published interval (CUADRO 11's "Enero/Junio"), which closes on the parsed date;
+- a fiscal year (the insurance annex's "Ejercicio 2023-2024", parsed as 30 June 2024 at frequency
+  `annual`), which opens on 1 July of the first year and closes one year later less a day. A label
+  that does not name one exercise closing on the printed date stops the release.
 
 | Frequency | `period_start` | `period_end` |
 |---|---|---|
-| `annual` | 1 January | 31 December |
+| `annual` | 1 January (1 July for a stored fiscal year) | 31 December (30 June for a stored fiscal year) |
 | `semiannual` | 1 January or 1 July | 30 June or 31 December |
 | `quarterly` | first day of the quarter | last day of the quarter |
 | `monthly`, `monthly_survey` | first day of the month | last day of the month |
