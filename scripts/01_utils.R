@@ -576,20 +576,40 @@ PROVISIONAL_POINTER_MARK <- "provisional_candidate_validation"
 # the root. The provisional window writes to whatever file its connection holds,
 # and only the promotion boundary keeps that file out of production -- so the
 # window must never hold the published file itself. Recognised by its place in
-# the layout, after resolving symlinks, so that no root, relative path or link
-# can smuggle it in.
+# the layout after resolving symlinks, and by file identity (real path, or
+# device and inode) with the configured production path, so that no root,
+# relative path, symbolic or hard link can smuggle it in.
 PRODUCTION_DATABASE_FILE <- "paraguay_macro_pilot.duckdb"
 
 production_database_path <- function(root) file.path(root, "database", PRODUCTION_DATABASE_FILE)
 
-is_production_database_path <- function(path) {
+# Two paths name the same file if they resolve to the same real path or, where
+# the platform reports it, share device and inode -- which also catches a hard
+# link, which no path comparison can see.
+same_database_file <- function(a, b) {
+  if (!file.exists(a) || !file.exists(b)) return(FALSE)
+  if (identical(normalizePath(a, winslash = "/", mustWork = TRUE),
+                normalizePath(b, winslash = "/", mustWork = TRUE))) return(TRUE)
+  if (!requireNamespace("fs", quietly = TRUE)) return(FALSE)
+  info <- fs::file_info(c(a, b), follow = TRUE)
+  !anyNA(info$inode) && !anyNA(info$device_id) &&
+    identical(info$inode[[1]], info$inode[[2]]) && identical(info$device_id[[1]], info$device_id[[2]])
+}
+
+# The layout test alone compares a name and a directory, so a production path
+# that is itself a link to a file elsewhere, or a hard link to it, slipped past
+# it. Given the configured production path, the target is also compared with
+# it by file identity.
+is_production_database_path <- function(path, production = NULL) {
   if (is.null(path) || length(path) != 1L || is.na(path) || !nzchar(path) ||
       identical(path, ":memory:")) return(FALSE)
   resolved <- if (file.exists(path)) normalizePath(path, winslash = "/") else file.path(
     normalizePath(dirname(path), winslash = "/", mustWork = FALSE), basename(path)
   )
-  identical(basename(resolved), PRODUCTION_DATABASE_FILE) &&
-    identical(basename(dirname(resolved)), "database")
+  if (identical(basename(resolved), PRODUCTION_DATABASE_FILE) &&
+      identical(basename(dirname(resolved)), "database")) return(TRUE)
+  !is.null(production) && length(production) == 1L && !is.na(production) &&
+    same_database_file(path, production)
 }
 
 # Whether the connection is inside a transaction, registered or not. DuckDB
@@ -621,11 +641,13 @@ candidate_pointer_row <- function(con) {
   ))
 }
 
-with_candidate_release_pointer <- function(con, release_id, code) {
+with_candidate_release_pointer <- function(con, release_id, code, root = NULL) {
   if (is.null(release_id) || length(release_id) != 1L || is.na(release_id) ||
       !database_object_exists(con, "active_data_release") ||
       !database_object_exists(con, "data_releases")) return(force(code))
-  if (is_production_database_path(connection_database_path(con))) stop(
+  if (is_production_database_path(
+    connection_database_path(con), if (is.null(root)) NULL else production_database_path(root)
+  )) stop(
     "The provisional validation window was opened on the published database (",
     connection_database_path(con), "). It runs only on a candidate copy; nothing was written.",
     call. = FALSE

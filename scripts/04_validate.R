@@ -3325,7 +3325,7 @@ validate_database <- function(con, manifest, release_id, root, db_path = NULL,
   # worksheets) and the identifier resolution read views filtered by the
   # pointer, so outside it they judged the previously accepted product.
   validate_release_gate(con, release_id)
-  })
+  }, root = root)
   # The published interface. Outside the provisional window on purpose: the
   # active-release check and the published-isolation check have the real pointer
   # as their object -- on the copy, the pointer it will carry if this build is

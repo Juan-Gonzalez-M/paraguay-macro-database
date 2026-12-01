@@ -545,3 +545,39 @@ testthat::test_that("the provisional window refuses a connection to the publishe
   )
   DBI::dbDisconnect(con, shutdown = TRUE)
 })
+
+# BW-1. The layout test compares a name and a directory. When the published
+# path is itself a link to a file of another name elsewhere, or the target is a
+# hard link to it, that file is production all the same: the guards compare
+# file identity with the configured production path.
+testthat::test_that("the published file is refused by identity, not by name and place", {
+  root <- isolation_root()
+  production <- file.path(root, "database", "paraguay_macro_pilot.duckdb")
+  store <- file.path(root, "store")
+  dir.create(store)
+  real <- file.path(store, "real_publication.duckdb")
+  published <- published_fixture_database(real, value = 1)
+  testthat::skip_if_not(file.symlink(real, production))
+  before <- digest::digest(file = real, algo = "sha256")
+  manifest <- tibble::tibble(source_id = "fixture", vintage_id = "fixture:v2")
+  testthat::expect_error(
+    run_manifest_pipeline(root, tibble::tibble(), manifest, db_path = real),
+    "refuses to write to the published database"
+  )
+  testthat::expect_identical(digest::digest(file = real, algo = "sha256"), before)
+  hard <- file.path(root, "database", "candidates", "hard_linked.duckdb")
+  if (file.link(real, hard)) testthat::expect_error(
+    run_manifest_pipeline(root, tibble::tibble(), manifest, db_path = hard),
+    "refuses to write to the published database"
+  )
+  testthat::expect_identical(digest::digest(file = real, algo = "sha256"), before)
+  con <- DBI::dbConnect(duckdb::duckdb(), real)
+  ran <- FALSE
+  testthat::expect_error(
+    with_candidate_release_pointer(con, published$release_id, ran <- TRUE, root = root),
+    "opened on the published database"
+  )
+  testthat::expect_false(ran)
+  DBI::dbDisconnect(con, shutdown = TRUE)
+  testthat::expect_identical(digest::digest(file = real, algo = "sha256"), before)
+})

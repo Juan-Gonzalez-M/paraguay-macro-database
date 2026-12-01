@@ -738,7 +738,7 @@ run_manifest_pipeline <- function(root, registry, manifest, resolution_issues = 
     "run_manifest_pipeline() needs an explicit db_path: a candidate copy or a separate ",
     "rebuild target. Use run_isolated_update() to update the published database.", call. = FALSE
   )
-  if (is_production_database_path(db_path)) stop(
+  if (is_production_database_path(db_path, production_database_path(root))) stop(
     "run_manifest_pipeline() refuses to write to the published database (", db_path, "). ",
     "Use run_isolated_update(), which builds a candidate copy and promotes it. ",
     "The published database is untouched.", call. = FALSE
