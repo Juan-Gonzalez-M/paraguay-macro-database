@@ -258,3 +258,35 @@ testthat::test_that("BR-5: a rejected reuse leaves no release, link or attempt b
   on.exit(DBI::dbDisconnect(con, shutdown = TRUE), add = TRUE)
   testthat::expect_equal(counts(con), before)
 })
+
+# The whole-statement write record is a table change, so it is a schema step:
+# a fresh database starts at 52 with the table, and a schema-51 database with
+# vintages already stored gains the table and the step, keeps its vintages, and
+# invalidates nothing (the step re-ingests no source).
+testthat::test_that("v52 records the vintage statement write table as a schema step", {
+  testthat::expect_identical(schema_migration_sources(52L), character())
+  con <- DBI::dbConnect(duckdb::duckdb(), dbdir = ":memory:")
+  on.exit(DBI::dbDisconnect(con, shutdown = TRUE), add = TRUE)
+  initialize_database(con)
+  versions <- function() DBI::dbGetQuery(con, "SELECT version FROM audit.schema_version")$version
+  writes_exists <- function() DBI::dbGetQuery(con, paste(
+    "SELECT count(*) AS n FROM duckdb_tables()",
+    "WHERE schema_name = 'audit' AND table_name = 'vintage_statement_writes'"
+  ))$n[[1]] == 1
+  testthat::expect_equal(max(versions()), 52L)
+  testthat::expect_true(writes_exists())
+  # Back to a schema-51 database holding a stored vintage and no write record.
+  DBI::dbExecute(con, "DROP TABLE audit.vintage_statement_writes")
+  DBI::dbExecute(con, "DELETE FROM audit.schema_version WHERE version = 52")
+  DBI::dbExecute(con, paste(
+    "INSERT INTO source_files (vintage_id, source_id, ingestion_status) VALUES",
+    "('fixture:v51', 'fixture', 'completed')"
+  ))
+  initialize_database(con)
+  testthat::expect_equal(max(versions()), 52L)
+  testthat::expect_true(writes_exists())
+  testthat::expect_equal(DBI::dbGetQuery(con, "SELECT count(*) AS n FROM audit.vintage_statement_writes")$n, 0)
+  testthat::expect_identical(
+    DBI::dbGetQuery(con, "SELECT ingestion_status FROM source_files")$ingestion_status, "completed"
+  )
+})

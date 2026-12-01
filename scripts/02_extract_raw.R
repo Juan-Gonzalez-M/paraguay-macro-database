@@ -460,6 +460,8 @@ SCHEMA_MIGRATIONS <- list(
        change = "A parameter-visible family readiness ranking prioritizes additional preliminary series, and semantic collision-free numeric short histories enter explore with explicit warnings while formal research admission remains unchanged. Changes no source observation.")
   ,list(version = 51L, reingests = "ine_ephc", registry_driven = TRUE,
        change = "INE EPHC quarter headers written with the masculine ordinal (U+00BA) or a trailing (Preliminar) note are recognized instead of inheriting the previous column's quarter, and an unrecognized non-blank quarter header stops the parse. Values and source coordinates are unchanged; the affected observations move to their published quarter and the positional lane identities created by the false collisions are retired through the identifier migration.")
+  ,list(version = 52L, reingests = character(), registry_driven = TRUE,
+       change = "audit.vintage_statement_writes records each vintage whose events write_sparse_series() wrote as its whole statement, in the same transaction as the events, so a reused vintage is accepted on positive evidence. Vintages stored before this version have no row and are judged by their snapshot or ingestion order. Changes no source observation.")
 )
 
 # The test: "operations migration paths and schema version are
@@ -2112,6 +2114,11 @@ initialize_database <- function(con, root = NULL) {
   if (!fresh_bootstrap) invalidate_v51_ephc_quarter_headers(con)
   if (!DBI::dbGetQuery(con, "SELECT COUNT(*) AS n FROM schema_version WHERE version = 51")$n[[1]]) {
     DBI::dbExecute(con, "INSERT INTO schema_version VALUES (51, current_timestamp, 'INE EPHC quarter headers with the masculine ordinal or a Preliminar note keep their published quarter instead of inheriting the previous column')")
+  }
+  # The table itself is created with the others above; the step records from
+  # which version a missing row can no longer mean "written before the record".
+  if (!DBI::dbGetQuery(con, "SELECT COUNT(*) AS n FROM schema_version WHERE version = 52")$n[[1]]) {
+    DBI::dbExecute(con, "INSERT INTO schema_version VALUES (52, current_timestamp, 'Whole-statement write record for sparse vintages (audit.vintage_statement_writes)')")
   }
 }
 

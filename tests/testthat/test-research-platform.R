@@ -16,11 +16,11 @@ research_platform_database <- function() {
   connection
 }
 
-testthat::test_that("schema 51 preserves exactly the governed grain-aware research API", {
+testthat::test_that("schema 52 preserves exactly the governed grain-aware research API", {
   con <- research_platform_database()
   testthat::expect_equal(
     DBI::dbGetQuery(con, "SELECT max(version) AS version FROM audit.schema_version")$version,
-    51L
+    52L
   )
   views <- DBI::dbGetQuery(con, paste(
     "SELECT view_name FROM duckdb_views()",
