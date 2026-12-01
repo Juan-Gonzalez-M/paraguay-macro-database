@@ -3319,17 +3319,19 @@ validate_database <- function(con, manifest, release_id, root, db_path = NULL,
   validate_direct_panel_aggregation_safety(con, release_id)
   validate_coverage_dashboard(con, release_id, root)
   validate_row_rejection_accounting(con, release_id, root)
+  # Inside the window: its mart checks (key grain, rows from unvalidated
+  # worksheets) and the identifier resolution read views filtered by the
+  # pointer, so outside it they judged the previously accepted product.
+  validate_release_gate(con, release_id)
   })
-  # The published interface, checked before the release gate reads the flags.
-  # Outside the provisional window on purpose: the active-release check and the
-  # published-isolation check have the real pointer as their object, the
-  # fresh-connection test cannot run while a transaction is open, and the gate
-  # reads only flags.
+  # The published interface. Outside the provisional window on purpose: the
+  # active-release check and the published-isolation check have the real pointer
+  # as their object, and the fresh-connection test cannot run while a
+  # transaction is open.
   validate_stored_object_qualification(con, release_id)
   validate_active_data_release(con, release_id)
   validate_published_release_filter(con, release_id, root)
   verify_fresh_connection_interface(con, release_id, db_path)
-  validate_release_gate(con, release_id)
   # The unfiltered twins: this report is about how completely the panels mapped
   # to the reference dimensions, which is an ingestion measure and must not go to
   # zero merely because the release under construction has not been accepted yet.

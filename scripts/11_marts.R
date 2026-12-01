@@ -332,7 +332,17 @@ write_screen_worklist <- function(con, root, filename, query,
   invisible(rows)
 }
 
+# The screens read v_series_observations, which follows the active release
+# pointer, and their warnings join the candidate's flags and run status -- so
+# they run through the same provisional pointer as validate_database(). The body
+# is a separate function so that no early return can leave the window open.
 run_quality_screens <- function(con, release_id, root) {
+  with_candidate_release_pointer(con, release_id, quality_screens_on_current_pointer(
+    con, release_id, root
+  ))
+}
+
+quality_screens_on_current_pointer <- function(con, release_id, root) {
   expected_step <- paste(
     "CASE frequency WHEN 'monthly' THEN 1 WHEN 'quarterly' THEN 3",
     "WHEN 'semiannual' THEN 6 WHEN 'annual' THEN 12 END"

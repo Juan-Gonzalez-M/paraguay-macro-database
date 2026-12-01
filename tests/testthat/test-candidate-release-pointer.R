@@ -318,3 +318,36 @@ testthat::test_that("a blocked candidate leaves the previously accepted product 
                          "must not be promoted")
   testthat::expect_identical(pointer_snapshot(con), before)
 })
+
+# BK-1. The release gate's mart checks and the statistical screens read views
+# filtered by the pointer, so they too have to judge the candidate.
+candidate_root <- function(env = parent.frame()) {
+  root <- withr::local_tempdir(.local_envir = env)
+  dir.create(file.path(root, "outputs"))
+  file.copy(file.path(project_test_root, "config"), root, recursive = TRUE)
+  file.copy(file.path(project_test_root, "docs"), root, recursive = TRUE)
+  root
+}
+
+testthat::test_that("BK-1: the release gate judges the candidate's marts", {
+  con <- pointer_fixture(reviewed = TRUE)
+  platform_fixture(con)
+  # A defective research mart: it follows the pointer but no longer filters on
+  # worksheet review, so it exposes rows only once the candidate is current.
+  DBI::dbExecute(con, paste(
+    "CREATE OR REPLACE VIEW main.v_mart_fixture_leak AS SELECT series_id, period, vintage_id,",
+    "'provisional' AS review_status, 'balanced' AS reconciliation_status",
+    "FROM canonical.fact_series_events WHERE vintage_id IN (", accepted_release_vintages_sql(), ")"
+  ))
+  validate_database(con, tibble::tibble(vintage_id = "fixture:v1", source_id = "fixture"),
+                    "release:candidate", candidate_root(), db_path = NULL)
+  testthat::expect_true("mart_exposes_unvalidated_rows" %in% candidate_flags(con, "error"))
+})
+
+testthat::test_that("BK-1: the statistical screens judge the candidate", {
+  con <- pointer_fixture(periods = as.Date(c("2024-01-31", "2024-03-31")))
+  before <- pointer_snapshot(con)
+  run_quality_screens(con, "release:candidate", candidate_root())
+  testthat::expect_true("regular_period_gaps" %in% candidate_flags(con, "warning"))
+  testthat::expect_identical(pointer_snapshot(con), before)
+})

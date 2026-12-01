@@ -561,8 +561,9 @@ promote_data_release <- function(con, data_release_id, source_bundle_id,
 #
 # promote_data_release() remains the only thing that moves the pointer for good,
 # and only after an accepted decision. Checks whose object is the real pointer
-# -- validate_active_data_release(), the published-isolation check, the
-# fresh-connection test and the release gate -- run outside this window.
+# -- validate_active_data_release(), the published-isolation check and the
+# fresh-connection test -- run outside this window. The release gate and
+# run_quality_screens() judge the candidate and run inside it.
 PROVISIONAL_POINTER_MARK <- "provisional_candidate_validation"
 
 with_candidate_release_pointer <- function(con, release_id, code) {
