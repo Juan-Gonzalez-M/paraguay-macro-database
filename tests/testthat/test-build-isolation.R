@@ -467,6 +467,36 @@ testthat::test_that("a direct DBI commit during validation cannot affect product
   testthat::expect_equal(published_value(production), 1)
 })
 
+# BV-2. The decision row is reused by every rebuild of the same build, so a
+# rebuild that died after restoring the pointer leaves the earlier acceptance in
+# the copy. A direct call to the publisher with that build and the copy's hash
+# must still be refused: the copy's last attempt for the bundle failed.
+testthat::test_that("an inherited acceptance after a failed rebuild cannot be promoted", {
+  root <- isolation_root()
+  production <- file.path(root, "database", "paraguay_macro_pilot.duckdb")
+  published <- published_fixture_database(production, value = 1)
+  before <- digest::digest(file = production, algo = "sha256")
+  candidate <- promotion_candidate(root, production)
+  con <- DBI::dbConnect(duckdb::duckdb(), candidate)
+  DBI::dbExecute(con, "DELETE FROM audit.ingestion_run_attempts")
+  DBI::dbWriteTable(con, DBI::Id(schema = "audit", table = "ingestion_run_attempts"), tibble::tibble(
+    attempt_id = c("attempt:accepted", "attempt:rebuild"), release_id = published$release_id,
+    started_at = Sys.time() - c(3600, 60), finished_at = Sys.time() - c(3500, 30),
+    status = c("completed", "failed"), source_count = 1L, error_count = c(0L, NA_integer_),
+    warning_count = 0L, build_id = c(published$build_id, NA_character_)
+  ), append = TRUE)
+  DBI::dbDisconnect(con, shutdown = TRUE)
+  sha <- digest::digest(file = candidate, algo = "sha256")
+  testthat::expect_error(publish_candidate_atomically(
+    root, candidate, production, before, list(build_id = published$build_id, expected_sha256 = sha)
+  ), "last ingestion attempt")
+  testthat::expect_error(publish_candidate_atomically(
+    root, candidate, production, before, list(build_id = NULL, expected_sha256 = sha)
+  ), "needs the run's own build ID")
+  testthat::expect_identical(digest::digest(file = production, algo = "sha256"), before)
+  testthat::expect_equal(published_value(production), 1)
+})
+
 # BV-1. The provisional window writes its pointer and decision to whatever file
 # it is given; only the promotion boundary keeps a candidate out of production.
 # So the direct entry point must never be handed the published file -- not by

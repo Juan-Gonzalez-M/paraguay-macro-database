@@ -714,7 +714,17 @@ with_candidate_release_pointer <- function(con, release_id, code) {
 # pointer names the run's own build under an accepted decision; a blocked
 # candidate, or one left mid-validation with a provisional pointer, never
 # qualifies. Read from the closed file, so it judges exactly the bytes swapped in.
+#
+# The decision row alone is not enough: it is immutable and reused by every
+# rebuild of the same build, so a rebuild that died after restoring the pointer
+# leaves the earlier acceptance in place. The copy must also show that the last
+# ingestion attempt for that source bundle finished without errors and closed
+# under this build.
 assert_candidate_promotable <- function(candidate, build_id) {
+  if (is.null(build_id) || length(build_id) != 1L || is.na(build_id) || !nzchar(build_id)) stop(
+    "Promotion needs the run's own build ID; none was given, so the candidate must not be ",
+    "promoted. Production is untouched.", call. = FALSE
+  )
   con <- DBI::dbConnect(duckdb::duckdb(), candidate, read_only = TRUE)
   on.exit(DBI::dbDisconnect(con, shutdown = TRUE), add = TRUE)
   active <- DBI::dbGetQuery(con, paste(
@@ -731,6 +741,21 @@ assert_candidate_promotable <- function(candidate, build_id) {
     "The candidate's active release is not ", if (is.null(build_id)) "an" else paste0(build_id, " under an"),
     " accepted decision (or it still carries a provisional pointer), so it must not be ",
     "promoted. Production is untouched.", call. = FALSE
+  )
+  last_attempt <- DBI::dbGetQuery(con, paste(
+    "SELECT r.attempt_id, r.status, r.build_id FROM audit.ingestion_run_attempts r",
+    "JOIN audit.data_releases d ON r.release_id = d.source_bundle_id",
+    "WHERE d.data_release_id =", sql_string(build_id),
+    "ORDER BY r.started_at DESC, r.attempt_id DESC LIMIT 1"
+  ))
+  if (nrow(last_attempt) != 1L ||
+      !last_attempt$status[[1]] %in% c("completed", "completed_with_warnings") ||
+      !identical(last_attempt$build_id[[1]], build_id)) stop(
+    "The candidate's last ingestion attempt for its source bundle did not finish without ",
+    "errors under ", build_id, " (", if (nrow(last_attempt)) paste0(
+      last_attempt$attempt_id[[1]], ": ", last_attempt$status[[1]]
+    ) else "no attempt recorded", "), so it must not be promoted. Production is untouched.",
+    call. = FALSE
   )
   invisible(TRUE)
 }

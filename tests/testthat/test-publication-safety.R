@@ -43,6 +43,13 @@ accepting_pipeline <- function(build_id = "build:next", before_return = NULL) {
       con, "release:x", build_id, "attempt:test", 37L, "accepted", 0L, 0L, "fixture"
     )
     promote_data_release(con, build_id, "release:x", "fixture")
+    # The attempt that produced the decision, closed under this build, as the
+    # real pipeline leaves it; the promotion boundary checks it.
+    DBI::dbWriteTable(con, "ingestion_run_attempts", tibble::tibble(
+      attempt_id = "attempt:test", release_id = "release:x", started_at = Sys.time(),
+      finished_at = Sys.time(), status = "completed", source_count = 1L,
+      error_count = 0L, warning_count = 0L, build_id = build_id
+    ), append = TRUE)
     DBI::dbDisconnect(con, shutdown = TRUE)
     if (is.function(before_return)) before_return()
     list(
