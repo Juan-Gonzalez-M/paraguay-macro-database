@@ -405,3 +405,64 @@ testthat::test_that("the update entry point publishes through the isolation wrap
     "published <- publish_candidate_atomically(", fixed = TRUE
   )
 })
+
+# The candidate pointer window writes to the candidate copy without a
+# transaction, so the invariant that production changes only by promoting an
+# accepted decision lives at the promotion boundary.
+promotion_candidate <- function(root, production) {
+  candidate <- file.path(root, "database", "candidates", "candidate_under_test.duckdb")
+  file.copy(production, candidate)
+  candidate
+}
+
+testthat::test_that("a blocked candidate cannot be promoted through the atomic publisher", {
+  root <- isolation_root()
+  production <- file.path(root, "database", "paraguay_macro_pilot.duckdb")
+  published_fixture_database(production, value = 1)
+  before <- digest::digest(file = production, algo = "sha256")
+  candidate <- promotion_candidate(root, production)
+  con <- DBI::dbConnect(duckdb::duckdb(), candidate)
+  record_data_release_decision(
+    con, "release:bundle-x", "build:blocked", NA_character_, 30L, "blocked", 1L, 0L, "fixture"
+  )
+  DBI::dbDisconnect(con, shutdown = TRUE)
+  testthat::expect_error(publish_candidate_atomically(
+    root, candidate, production, before,
+    list(build_id = "build:blocked", expected_sha256 = digest::digest(file = candidate, algo = "sha256"))
+  ), "must not be promoted")
+  testthat::expect_identical(digest::digest(file = production, algo = "sha256"), before)
+})
+
+testthat::test_that("a direct DBI commit during validation cannot affect production", {
+  root <- isolation_root()
+  production <- file.path(root, "database", "paraguay_macro_pilot.duckdb")
+  published <- published_fixture_database(production, value = 1)
+  before <- digest::digest(file = production, algo = "sha256")
+  candidate <- promotion_candidate(root, production)
+  crashed <- file.path(root, "database", "candidates", "crashed_mid_validation.duckdb")
+  con <- DBI::dbConnect(duckdb::duckdb(), candidate)
+  pointer_before <- DBI::dbGetQuery(con, "SELECT * FROM audit.active_data_release")
+  testthat::expect_error(with_candidate_release_pointer(con, published$release_id, {
+    # Code inside the window closes a transaction behind the project's back,
+    # then the process dies with the provisional pointer on disk.
+    DBI::dbBegin(con)
+    DBI::dbExecute(con, "UPDATE canonical.fact_series_events SET value = 999")
+    DBI::dbCommit(con)
+    DBI::dbExecute(con, "CHECKPOINT")
+    file.copy(candidate, crashed)
+    stop("validation crashed after a bare commit")
+  }), "bare commit")
+  # The window still put the candidate's real pointer back...
+  testthat::expect_identical(DBI::dbGetQuery(con, "SELECT * FROM audit.active_data_release"), pointer_before)
+  DBI::dbDisconnect(con, shutdown = TRUE)
+  # ...and the copy that died mid-window, provisional pointer and all, is refused
+  # whatever build it is claimed to be.
+  for (build in c(published$build_id, paste0("provisional:", published$release_id))) {
+    testthat::expect_error(publish_candidate_atomically(
+      root, crashed, production, before,
+      list(build_id = build, expected_sha256 = digest::digest(file = crashed, algo = "sha256"))
+    ), "must not be promoted")
+  }
+  testthat::expect_identical(digest::digest(file = production, algo = "sha256"), before)
+  testthat::expect_equal(published_value(production), 1)
+})

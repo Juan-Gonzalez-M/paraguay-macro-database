@@ -7,8 +7,9 @@
 # metadata gate, the projection exposure check and the platform contracts judged
 # the published population: a series entering the research surface for the first
 # time in the candidate escaped them. validate_database() now points the active
-# release at the candidate inside its own transaction and restores the real
-# pointer before committing, so no other connection and no later step can see it.
+# release of the candidate copy at the candidate and restores the real pointer
+# afterwards; production is protected by the promotion boundary, which refuses a
+# file that does not publish an accepted decision (test-build-isolation.R).
 # All series and values are synthetic.
 
 pointer_fixture <- function(env = parent.frame(), reviewed = TRUE,
@@ -266,31 +267,34 @@ testthat::test_that("an error inside the window rolls the pointer back and propa
   ))$n[[1]], 0L)
 })
 
-testthat::test_that("no other connection sees the provisional pointer", {
-  path <- withr::local_tempfile(fileext = ".duckdb")
+testthat::test_that("the provisional pointer lives in the candidate copy only", {
+  published <- withr::local_tempfile(fileext = ".duckdb")
+  candidate <- withr::local_tempfile(fileext = ".duckdb")
   build <- function() {
-    pointer_fixture(path = path)
+    pointer_fixture(path = published)
     invisible(NULL)
   }
   build()
-  driver <- duckdb::duckdb(path)
-  writer <- DBI::dbConnect(driver)
-  reader <- DBI::dbConnect(driver)
-  withr::defer({
-    DBI::dbDisconnect(reader)
-    DBI::dbDisconnect(writer)
-    duckdb::duckdb_shutdown(driver)
+  before <- digest::digest(file = published, algo = "sha256")
+  file.copy(published, candidate)
+  writer <- DBI::dbConnect(duckdb::duckdb(), candidate)
+  withr::defer(DBI::dbDisconnect(writer, shutdown = TRUE))
+  seen <- with_candidate_release_pointer(writer, "release:candidate", {
+    reader <- DBI::dbConnect(duckdb::duckdb(), published, read_only = TRUE)
+    seen_now <- list(
+      writer = pointer_snapshot(writer)$source_bundle_id,
+      reader = pointer_snapshot(reader)$source_bundle_id,
+      reader_research = DBI::dbGetQuery(
+        reader, "SELECT count(*) AS n FROM marts.v_research_series"
+      )$n[[1]]
+    )
+    DBI::dbDisconnect(reader, shutdown = TRUE)
+    seen_now
   })
-  seen_outside <- with_candidate_release_pointer(writer, "release:candidate", list(
-    writer = pointer_snapshot(writer)$source_bundle_id,
-    reader = pointer_snapshot(reader)$source_bundle_id,
-    reader_research = DBI::dbGetQuery(
-      reader, "SELECT count(*) AS n FROM marts.v_research_series"
-    )$n[[1]]
-  ))
-  testthat::expect_equal(seen_outside$writer, "release:candidate")
-  testthat::expect_equal(seen_outside$reader, "release:published")
-  testthat::expect_equal(seen_outside$reader_research, 0L)
+  testthat::expect_equal(seen$writer, "release:candidate")
+  testthat::expect_equal(seen$reader, "release:published")
+  testthat::expect_equal(seen$reader_research, 0L)
+  testthat::expect_identical(digest::digest(file = published, algo = "sha256"), before)
 })
 
 testthat::test_that("a blocked candidate leaves the previously accepted product active", {
@@ -344,28 +348,34 @@ testthat::test_that("BK-1: the release gate judges the candidate's marts", {
   testthat::expect_true("mart_exposes_unvalidated_rows" %in% candidate_flags(con, "error"))
 })
 
-# BK-2. The window owns its transaction: nothing outside may hold it open and
-# nothing inside may close it.
-testthat::test_that("BK-2: the window refuses to run inside a caller's transaction", {
+# BK-2. Whatever transaction surrounds the window or is closed inside it, the
+# pointer the window found is the one it leaves. (That a provisional pointer
+# that does reach disk cannot reach production is tested at the promotion
+# boundary, in test-build-isolation.R.)
+testthat::test_that("BK-2: inside a caller's transaction the pointer is restored either way", {
   con <- pointer_fixture()
   before <- pointer_snapshot(con)
-  project_begin_transaction(con)
-  testthat::expect_error(
-    with_candidate_release_pointer(con, "release:candidate", TRUE),
-    "its own transaction"
-  )
-  project_rollback_transaction(con)
-  testthat::expect_identical(pointer_snapshot(con), before)
+  for (close in c(project_commit_transaction, project_rollback_transaction)) {
+    project_begin_transaction(con)
+    testthat::expect_equal(with_candidate_release_pointer(
+      con, "release:candidate", pointer_snapshot(con)$source_bundle_id
+    ), "release:candidate")
+    close(con)
+    testthat::expect_identical(pointer_snapshot(con), before)
+  }
 })
 
-testthat::test_that("BK-2: a commit inside the window is refused before it reaches DuckDB", {
+testthat::test_that("BK-2: a commit inside the window cannot leave the provisional pointer", {
   con <- pointer_fixture()
   before <- pointer_snapshot(con)
   decisions <- DBI::dbGetQuery(con, "SELECT * FROM audit.data_releases ORDER BY 1")
   testthat::expect_error(with_candidate_release_pointer(con, "release:candidate", {
+    project_begin_transaction(con)
     project_commit_transaction(con)
+    DBI::dbBegin(con)
+    DBI::dbCommit(con)
     stop("validation crashed after committing")
-  }), "provisional")
+  }), "after committing")
   testthat::expect_identical(pointer_snapshot(con), before)
   testthat::expect_identical(DBI::dbGetQuery(con, "SELECT * FROM audit.data_releases ORDER BY 1"), decisions)
   testthat::expect_false(project_transaction_open(con))
@@ -375,9 +385,12 @@ testthat::test_that("BK-2: a commit inside the window is refused before it reach
   ), "release:candidate")
 })
 
-testthat::test_that("BK-2: the saved pointer copy is not reported as an unassigned table", {
+testthat::test_that("BK-2: the window leaves no table behind and none is reported unassigned", {
   con <- pointer_fixture(reviewed = TRUE)
   platform_fixture(con)
+  tables <- function() DBI::dbGetQuery(con, "SELECT schema_name, table_name FROM duckdb_tables() ORDER BY 1, 2")
+  outside <- tables()
+  testthat::expect_identical(with_candidate_release_pointer(con, "release:candidate", tables()), outside)
   validate_database(con, tibble::tibble(vintage_id = "fixture:v1", source_id = "fixture"),
                     "release:candidate", candidate_root(), db_path = NULL)
   detail <- DBI::dbGetQuery(con, paste(

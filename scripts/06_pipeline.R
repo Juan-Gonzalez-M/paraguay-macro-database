@@ -240,6 +240,9 @@ publish_candidate_atomically <- function(root, candidate, production, expected_b
                                          smoke_test = post_promotion_smoke_test,
                                          rename_file = file.rename) {
   swap_marker <- assert_swap_ready(root, production)
+  # The only way production changes: the candidate must publish this run's own
+  # build under an accepted decision; see with_candidate_release_pointer().
+  assert_candidate_promotable(candidate, result$build_id)
   production_exists <- file.exists(production)
   if (!production_exists && !is.na(expected_base_sha256)) stop(
     "The expected incumbent production database is missing. Production is untouched.", call. = FALSE
