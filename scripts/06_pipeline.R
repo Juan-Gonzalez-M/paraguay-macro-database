@@ -771,6 +771,9 @@ run_manifest_pipeline <- function(root, registry, manifest, resolution_issues = 
     ))$ingestion_status[[1]] else NA_character_
     if (!is.na(previous_status) && previous_status == "completed") {
       reuse_started <- proc.time()[["elapsed"]]
+      # A vintage stored before full statements stops the update here rather
+      # than being reused with periods missing; see 03_curate_special.R.
+      assert_vintage_statement_complete(con, item)
       # An unchanged file never reaches record_source_metadata(), so this is the
       # only place an operator's newly recorded official release date can reach a
       # vintage that is being reused. The mirrors follow it in the same step.

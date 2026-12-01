@@ -1,0 +1,119 @@
+# A vintage stored before full statements must not be reused incomplete.
+#
+# Before commit 28fad59 a vintage recorded only the periods it changed. Such a
+# vintage is still in fact_series_events, and the pipeline reuses a completed
+# vintage without writing it again -- so a bundle that selects it would drop
+# every period it restated unchanged from the current views, the catalogue and
+# the temporal gate. The guard stops the update with a remediation instruction;
+# it never completes the data. All series and values are synthetic.
+
+sparse_fixture <- function(env = parent.frame()) {
+  con <- DBI::dbConnect(duckdb::duckdb(), dbdir = ":memory:")
+  withr::defer(DBI::dbDisconnect(con, shutdown = TRUE), envir = env)
+  initialize_database(con)
+  con
+}
+
+sparse_meta <- tibble::tibble(
+  series_id = "test:series", source_id = "test", label = "Test", unit = "index", scale = "units",
+  frequency = "monthly", currency = NA_character_, index_base = NA_character_,
+  hierarchy_level = "indicator", parent_series_id = NA_character_, is_total = FALSE,
+  semantic_status = "curated", first_vintage_id = "test:v1"
+)
+
+sparse_item <- function(vintage_id) tibble::tibble(
+  vintage_id = vintage_id, source_id = "test", source_file = paste0(vintage_id, ".xlsx"),
+  ingest_mode = "test"
+)
+
+register_vintage <- function(con, vintage_id, publication_date, ingested_at) {
+  DBI::dbWriteTable(con, "source_files", tibble::tibble(
+    vintage_id = vintage_id, first_ingested_release_id = paste0("release:", vintage_id),
+    source_id = "test", source_label = "test", publisher = "test", source_format = "xlsx",
+    source_file = paste0(vintage_id, ".xlsx"), source_path = paste0(vintage_id, ".xlsx"),
+    archive_path = NA_character_, sha256 = vintage_id, size_bytes = 1,
+    publication_date = as.Date(publication_date), publication_date_source = "test",
+    first_ingested_at = as.POSIXct(ingested_at, tz = "UTC"), ingestion_status = "completed"
+  ), append = TRUE)
+}
+
+january_february <- tibble::tibble(
+  series_id = "test:series", period = as.Date(c("2026-01-31", "2026-02-28")), value = c(42, 43)
+)
+
+# v1 is complete by construction: it was the first vintage of its source.
+seed_first_vintage <- function(con) {
+  register_vintage(con, "test:v1", "2026-03-15", "2026-03-16 10:00:00")
+  write_sparse_series(con, january_february, sparse_meta, sparse_item("test:v1"), as.Date("2026-03-15"))
+}
+
+# v2 as the pre-28fad59 writer stored it: only the period whose value changed.
+seed_legacy_sparse_vintage <- function(con) {
+  register_vintage(con, "test:v2", "2026-04-15", "2026-04-16 10:00:00")
+  DBI::dbWriteTable(con, "fact_series_events", attach_surrogate_keys(con, tibble::tibble(
+    series_id = "test:series", period = as.Date("2026-02-28"), value = 44,
+    vintage_id = "test:v2", publication_date = as.Date("2026-04-15"),
+    value_hash = "legacy", is_deleted = FALSE, source_file = "test:v2.xlsx"
+  )), append = TRUE)
+}
+
+testthat::test_that("reusing a legacy sparse vintage stops with a remediation instruction", {
+  con <- sparse_fixture()
+  seed_first_vintage(con)
+  seed_legacy_sparse_vintage(con)
+  testthat::expect_error(
+    assert_vintage_statement_complete(con, sparse_item("test:v2")),
+    "rebuild_from_archive.R"
+  )
+  # Nothing was completed on the way.
+  testthat::expect_equal(DBI::dbGetQuery(con, paste(
+    "SELECT count(*) AS n FROM canonical.fact_series_events WHERE vintage_id = 'test:v2'"
+  ))$n[[1]], 1L)
+})
+
+testthat::test_that("the writer refuses to return early over a legacy sparse vintage", {
+  con <- sparse_fixture()
+  seed_first_vintage(con)
+  seed_legacy_sparse_vintage(con)
+  testthat::expect_error(
+    write_sparse_series(
+      con, tibble::tibble(series_id = "test:series", period = as.Date(c("2026-01-31", "2026-02-28")),
+                          value = c(42, 44)),
+      sparse_meta, sparse_item("test:v2"), as.Date("2026-04-15")
+    ),
+    "28fad59"
+  )
+})
+
+testthat::test_that("a full-statement replacement and a first vintage pass the guard", {
+  con <- sparse_fixture()
+  seed_first_vintage(con)
+  testthat::expect_silent(assert_vintage_statement_complete(con, sparse_item("test:v1")))
+  register_vintage(con, "test:v2", "2026-04-15", "2026-04-16 10:00:00")
+  # The current writer: February revised and January withdrawn. A withdrawn
+  # period is a tombstone in the vintage's statement, not a gap.
+  write_sparse_series(
+    con, tibble::tibble(series_id = "test:series", period = as.Date("2026-02-28"), value = 44),
+    sparse_meta, sparse_item("test:v2"), as.Date("2026-04-15")
+  )
+  testthat::expect_silent(assert_vintage_statement_complete(con, sparse_item("test:v2")))
+  # And the writer's early return over a complete vintage is still a no-op.
+  testthat::expect_equal(write_sparse_series(
+    con, january_february, sparse_meta, sparse_item("test:v2"), as.Date("2026-04-15")
+  ), 0L)
+})
+
+testthat::test_that("an older vintage ingested later is not mistaken for a sparse one", {
+  con <- sparse_fixture()
+  seed_first_vintage(con)
+  # Ingested after v1 but published before it, carrying only January. The
+  # writer compares against the latest statement (v1's), so February becomes a
+  # tombstone in v0 -- the ingestion-order limit recorded in BACKLOG.md -- and
+  # v0's statement has an event for every period the guard asks about.
+  register_vintage(con, "test:v0", "2026-02-15", "2026-04-16 10:00:00")
+  write_sparse_series(
+    con, tibble::tibble(series_id = "test:series", period = as.Date("2026-01-31"), value = 41),
+    sparse_meta, sparse_item("test:v0"), as.Date("2026-02-15")
+  )
+  testthat::expect_silent(assert_vintage_statement_complete(con, sparse_item("test:v0")))
+})

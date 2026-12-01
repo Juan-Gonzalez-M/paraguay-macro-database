@@ -55,12 +55,61 @@ attach_surrogate_keys <- function(con, events) {
   events[intersect(columns, names(events))]
 }
 
+# A stored vintage that is not its own full statement must not be reused.
+#
+# Before commit 28fad59 a vintage recorded only the periods it changed. Those
+# vintages are still stored, and both the pipeline (a completed vintage is
+# reused without being written again) and the writer below (any existing event
+# for the vintage returns early) would carry one forward as it is -- so a bundle
+# that selects it drops every period it restated unchanged from the current
+# views, the catalogue and the temporal gate.
+#
+# A full statement has an event, value or tombstone, for every series-period of
+# its source that the latest statement among the vintages ingested before it
+# still published; that is exactly what the writer compares against. A gap is a
+# legacy sparse vintage. This stops; it never completes the data, because the
+# missing values have to come from the vintage's own workbook.
+assert_vintage_statement_complete <- function(con, item) {
+  events <- project_qualified_name("fact_series_events")
+  gaps <- DBI::dbGetQuery(con, paste0(
+    "WITH v AS (SELECT vintage_id, source_id, first_ingested_at FROM ",
+    project_qualified_name("source_files"), " WHERE vintage_id = ", sql_string(item$vintage_id), "),",
+    " prior AS (SELECT e.series_id, e.period, e.is_deleted, row_number() OVER (",
+    "   PARTITION BY e.series_id, e.period",
+    "   ORDER BY e.publication_date DESC NULLS LAST, e.vintage_id DESC) AS rn",
+    "  FROM ", events, " e JOIN ", project_qualified_name("source_files"), " f USING (vintage_id)",
+    "  JOIN ", project_qualified_name("dim_series"), " d ON d.series_id = e.series_id",
+    "  JOIN v ON d.source_id = v.source_id",
+    "  WHERE e.vintage_id <> v.vintage_id AND f.first_ingested_at < v.first_ingested_at)",
+    " SELECT count(*) AS n, count(DISTINCT p.series_id) AS series,",
+    "  min(p.series_id || ' ' || CAST(p.period AS VARCHAR)) AS example",
+    " FROM prior p WHERE p.rn = 1 AND NOT p.is_deleted AND NOT EXISTS (",
+    "  SELECT 1 FROM ", events, " x WHERE x.vintage_id = ", sql_string(item$vintage_id),
+    "  AND x.series_id = p.series_id AND x.period = p.period)"
+  ))
+  if (!gaps$n[[1]]) return(invisible(TRUE))
+  stop(
+    "Vintage ", item$vintage_id, " of source ", item$source_id, " is stored without its full ",
+    "statement: it has no event for ", gaps$n[[1]], " series-period(s) across ", gaps$series[[1]],
+    " series that the vintages ingested before it still publish (e.g. ", gaps$example[[1]], "). ",
+    "It was written before each vintage recorded its whole statement (commit 28fad59), and ",
+    "reusing it would drop those periods from the current views, the catalogue and the temporal ",
+    "gate. Nothing has been completed or changed. Remediation: build a fresh database from ",
+    "input_archive/ with rebuild_from_archive.R, which re-ingests every vintage with the current ",
+    "writer and never overwrites production; check it, then run this update against it.",
+    call. = FALSE
+  )
+}
+
 write_sparse_series <- function(con, observations, series_meta, item, publication_date) {
   ensure_series_dimension(con, series_meta)
   existing_vintage <- DBI::dbGetQuery(con, paste0(
     "SELECT COUNT(*) AS n FROM fact_series_events WHERE vintage_id = ", sql_string(item$vintage_id)
   ))$n[[1]]
-  if (existing_vintage) return(invisible(0L))
+  if (existing_vintage) {
+    assert_vintage_statement_complete(con, item)
+    return(invisible(0L))
+  }
   observations <- observations %>%
     transmute(series_id, period = as.Date(period), value = as.numeric(value)) %>%
     filter(!is.na(period), !is.na(value)) %>% distinct(series_id, period, .keep_all = TRUE)
