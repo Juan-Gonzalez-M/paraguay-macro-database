@@ -103,6 +103,49 @@ testthat::test_that("a full-statement replacement and a first vintage pass the g
   ), 0L)
 })
 
+# BK-3. first_ingested_at is set when a vintage is first registered and kept on
+# a retry, so it is not the order in which events were written.
+record_snapshot <- function(con, vintage_id, periods, values) {
+  DBI::dbWriteTable(con, "documented_series_snapshot", tibble::tibble(
+    vintage_id = vintage_id, source_id = "test", series_id = "test:series",
+    period = as.Date(periods), value = values
+  ), append = TRUE)
+}
+
+testthat::test_that("BK-3: a retried legacy vintage registered before its predecessor is caught", {
+  con <- sparse_fixture()
+  seed_first_vintage(con)
+  # Registered in early March, failed, and written by the legacy writer only
+  # after v1 -- so it holds February alone, although it published January too.
+  register_vintage(con, "test:v2", "2026-04-15", "2026-03-10 10:00:00")
+  DBI::dbWriteTable(con, "fact_series_events", attach_surrogate_keys(con, tibble::tibble(
+    series_id = "test:series", period = as.Date("2026-02-28"), value = 44,
+    vintage_id = "test:v2", publication_date = as.Date("2026-04-15"),
+    value_hash = "legacy", is_deleted = FALSE, source_file = "test:v2.xlsx"
+  )), append = TRUE)
+  record_snapshot(con, "test:v2", c("2026-01-31", "2026-02-28"), c(42, 44))
+  testthat::expect_error(assert_vintage_statement_complete(con, sparse_item("test:v2")), "28fad59")
+})
+
+testthat::test_that("BK-3: an unknown ingestion time does not exempt a vintage", {
+  con <- sparse_fixture()
+  seed_first_vintage(con)
+  register_vintage(con, "test:v2", "2026-04-15", NA)
+  DBI::dbWriteTable(con, "fact_series_events", attach_surrogate_keys(con, tibble::tibble(
+    series_id = "test:series", period = as.Date("2026-02-28"), value = 44,
+    vintage_id = "test:v2", publication_date = as.Date("2026-04-15"),
+    value_hash = "legacy", is_deleted = FALSE, source_file = "test:v2.xlsx"
+  )), append = TRUE)
+  testthat::expect_error(assert_vintage_statement_complete(con, sparse_item("test:v2")), "28fad59")
+})
+
+testthat::test_that("BK-3: a full vintage matches its own snapshot", {
+  con <- sparse_fixture()
+  seed_first_vintage(con)
+  record_snapshot(con, "test:v1", c("2026-01-31", "2026-02-28"), c(42, 43))
+  testthat::expect_silent(assert_vintage_statement_complete(con, sparse_item("test:v1")))
+})
+
 testthat::test_that("an older vintage ingested later is not mistaken for a sparse one", {
   con <- sparse_fixture()
   seed_first_vintage(con)

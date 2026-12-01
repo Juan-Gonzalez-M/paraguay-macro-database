@@ -64,14 +64,50 @@ attach_surrogate_keys <- function(con, events) {
 # that selects it drops every period it restated unchanged from the current
 # views, the catalogue and the temporal gate.
 #
-# A full statement has an event, value or tombstone, for every series-period of
-# its source that the latest statement among the vintages ingested before it
-# still published; that is exactly what the writer compares against. A gap is a
-# legacy sparse vintage. This stops; it never completes the data, because the
-# missing values have to come from the vintage's own workbook.
+# Two independent tests, either of which stops the update:
+#
+# - Against the vintage's own snapshot, where the parser kept one: every
+#   series-period the snapshot holds a value for must be a live event of the
+#   vintage. This does not depend on ingestion order at all.
+# - Against the vintages ingested before it: a full statement has an event,
+#   value or tombstone, for every series-period of its source that the latest
+#   of those statements still published; that is what the writer compares
+#   against. first_ingested_at is kept from a vintage's first registration, so a
+#   retried vintage may have been written after vintages that look later, and a
+#   missing or tied time says nothing about order -- those vintages are compared
+#   as if they came first rather than exempted.
+#
+# A gap is a legacy sparse vintage. This stops; it never completes the data,
+# because the missing values have to come from the vintage's own workbook.
+VINTAGE_SNAPSHOT_TABLES <- c(
+  "documented_series_snapshot", "consumer_confidence_snapshot",
+  "eve_expectations_snapshot", "fx_operations_snapshot"
+)
+
+vintage_snapshot_gaps_sql <- function(con, vintage_id, events) {
+  parts <- character()
+  for (table in VINTAGE_SNAPSHOT_TABLES) {
+    if (!database_object_exists(con, table)) next
+    columns <- table_column_names(con, table)
+    period <- intersect(c("period", "date"), columns)
+    if (!all(c("vintage_id", "series_id", "value") %in% columns) || !length(period)) next
+    parts <- c(parts, paste0(
+      "SELECT DISTINCT s.series_id, CAST(s.", period[[1]], " AS DATE) AS period FROM ",
+      project_qualified_name(table), " s WHERE s.vintage_id = ", sql_string(vintage_id),
+      " AND s.value IS NOT NULL AND s.", period[[1]], " IS NOT NULL AND s.series_id IS NOT NULL"
+    ))
+  }
+  if (!length(parts)) return(NULL)
+  paste0(
+    "SELECT s.series_id, s.period FROM (", paste(parts, collapse = " UNION "), ") s",
+    " WHERE NOT EXISTS (SELECT 1 FROM ", events, " x WHERE x.vintage_id = ", sql_string(vintage_id),
+    " AND x.series_id = s.series_id AND x.period = s.period AND NOT x.is_deleted)"
+  )
+}
+
 assert_vintage_statement_complete <- function(con, item) {
   events <- project_qualified_name("fact_series_events")
-  gaps <- DBI::dbGetQuery(con, paste0(
+  prior_gaps <- paste0(
     "WITH v AS (SELECT vintage_id, source_id, first_ingested_at FROM ",
     project_qualified_name("source_files"), " WHERE vintage_id = ", sql_string(item$vintage_id), "),",
     " prior AS (SELECT e.series_id, e.period, e.is_deleted, row_number() OVER (",
@@ -80,18 +116,24 @@ assert_vintage_statement_complete <- function(con, item) {
     "  FROM ", events, " e JOIN ", project_qualified_name("source_files"), " f USING (vintage_id)",
     "  JOIN ", project_qualified_name("dim_series"), " d ON d.series_id = e.series_id",
     "  JOIN v ON d.source_id = v.source_id",
-    "  WHERE e.vintage_id <> v.vintage_id AND f.first_ingested_at < v.first_ingested_at)",
-    " SELECT count(*) AS n, count(DISTINCT p.series_id) AS series,",
-    "  min(p.series_id || ' ' || CAST(p.period AS VARCHAR)) AS example",
-    " FROM prior p WHERE p.rn = 1 AND NOT p.is_deleted AND NOT EXISTS (",
+    "  WHERE e.vintage_id <> v.vintage_id",
+    "  AND coalesce(f.first_ingested_at <= v.first_ingested_at, TRUE))",
+    " SELECT p.series_id, p.period FROM prior p WHERE p.rn = 1 AND NOT p.is_deleted AND NOT EXISTS (",
     "  SELECT 1 FROM ", events, " x WHERE x.vintage_id = ", sql_string(item$vintage_id),
     "  AND x.series_id = p.series_id AND x.period = p.period)"
+  )
+  snapshot_gaps <- vintage_snapshot_gaps_sql(con, item$vintage_id, events)
+  gaps <- DBI::dbGetQuery(con, paste0(
+    "SELECT count(*) AS n, count(DISTINCT series_id) AS series,",
+    " min(series_id || ' ' || CAST(period AS VARCHAR)) AS example FROM (",
+    prior_gaps, if (!is.null(snapshot_gaps)) paste0(" UNION ", snapshot_gaps), ")"
   ))
   if (!gaps$n[[1]]) return(invisible(TRUE))
   stop(
     "Vintage ", item$vintage_id, " of source ", item$source_id, " is stored without its full ",
     "statement: it has no event for ", gaps$n[[1]], " series-period(s) across ", gaps$series[[1]],
-    " series that the vintages ingested before it still publish (e.g. ", gaps$example[[1]], "). ",
+    " series that its own snapshot records or that the vintages ingested before it (or at an ",
+    "unknown time) still publish (e.g. ", gaps$example[[1]], "). ",
     "It was written before each vintage recorded its whole statement (commit 28fad59), and ",
     "reusing it would drop those periods from the current views, the catalogue and the temporal ",
     "gate. Nothing has been completed or changed. Remediation: build a fresh database from ",

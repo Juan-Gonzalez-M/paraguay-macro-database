@@ -54,8 +54,9 @@ written in full because a bundle names one vintage per source: replacing a workb
 without its predecessor, and an unchanged period recorded only in the superseded vintage would drop
 out of every current view. Vintages ingested before this rule may still be sparse; they leave the
 current views only when a later vintage of the same source replaces them, and that vintage is full.
-A stored vintage that would be reused (by the pipeline or by the writer) without an event for every
-series-period the earlier-ingested vintages of its source still publish stops the update with an
+A stored vintage that would be reused (by the pipeline or by the writer) without a live event for
+every series-period its own snapshot records, or without an event for every series-period the
+vintages of its source ingested before it (or at an unknown or tied time) still publish, stops the update with an
 explicit error (`assert_vintage_statement_complete()`); nothing is completed in place, and the
 remedy is a rebuild from `input_archive/` with `rebuild_from_archive.R`.
 
