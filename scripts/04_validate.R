@@ -1029,11 +1029,15 @@ validate_published_identities <- function(con, release_id, root) {
     # missing term arithmetically pass, which is the failure mode a component
     # check exists to catch. So the presence of every declared component is
     # counted first, and the residual is measured only where they are all there.
+    # Measured on the candidate's own statement. Grouping every stored vintage
+    # by period let a superseded vintage's total mask one the candidate broke.
     measured <- DBI::dbGetQuery(con, paste0(
       "WITH v AS (SELECT period, source_column, value FROM ",
       project_qualified_name("documented_series_snapshot"),
       " WHERE source_id = ", sql_string(row$source_id),
-      " AND source_sheet = ", sql_string(row$source_sheet), ")",
+      " AND source_sheet = ", sql_string(row$source_sheet),
+      " AND vintage_id IN (SELECT vintage_id FROM ", project_qualified_name("release_sources"),
+      " WHERE release_id = ", sql_string(release_id), "))",
       " SELECT count(*) AS periods,",
       " count(*) FILTER (WHERE present < ", length(components), ") AS incomplete,",
       " count(*) FILTER (WHERE present = ", length(components),
