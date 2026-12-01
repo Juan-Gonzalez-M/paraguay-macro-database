@@ -243,13 +243,30 @@ project_begin_transaction <- function(con) {
   invisible(TRUE)
 }
 
+# While with_candidate_release_pointer() holds its window the transaction is
+# its own: a commit would persist the provisional pointer and a rollback would
+# drop the code inside back onto the real one. Both are refused before they
+# reach DuckDB, and the window closes the transaction itself.
+project_candidate_window_open <- function(con) {
+  isTRUE(PROJECT_TRANSACTIONS[[paste0(project_connection_key(con), ":candidate_window")]])
+}
+
+project_refuse_inside_candidate_window <- function(con, action) {
+  if (project_candidate_window_open(con)) stop(
+    "Refusing to ", action, " the transaction that holds the provisional candidate pointer; ",
+    "only with_candidate_release_pointer() may close it.", call. = FALSE
+  )
+}
+
 project_commit_transaction <- function(con) {
+  project_refuse_inside_candidate_window(con, "commit")
   on.exit(assign(project_connection_key(con), FALSE, envir = PROJECT_TRANSACTIONS), add = TRUE)
   DBI::dbCommit(con)
   invisible(TRUE)
 }
 
 project_rollback_transaction <- function(con) {
+  project_refuse_inside_candidate_window(con, "roll back")
   on.exit(assign(project_connection_key(con), FALSE, envir = PROJECT_TRANSACTIONS), add = TRUE)
   try(DBI::dbRollback(con), silent = TRUE)
   invisible(TRUE)
@@ -557,7 +574,10 @@ promote_data_release <- function(con, data_release_id, source_bundle_id,
 # than rolled back because the checks write flags (and a few audit tables) that
 # must persist, and DuckDB has no savepoints. Uncommitted state is invisible to
 # every other connection, so nothing outside ever sees the provisional pointer,
-# and an error anywhere inside rolls the whole window back.
+# and an error anywhere inside rolls the whole window back. The window owns its
+# transaction: it refuses to open inside a caller's, and project_commit_ and
+# project_rollback_transaction() refuse to close it from inside. A bare DBI
+# commit bypasses that register; the code base does not issue one.
 #
 # promote_data_release() remains the only thing that moves the pointer for good,
 # and only after an accepted decision. Checks whose object is the real pointer
@@ -580,9 +600,16 @@ with_candidate_release_pointer <- function(con, release_id, code) {
     )
     return(force(code))
   }
+  # The window owns its transaction. Inside a caller's, a later commit by that
+  # caller would decide whether the restore lands, and an error caught there
+  # could leave the cleanup half done.
+  if (project_transaction_open(con)) stop(
+    "with_candidate_release_pointer() must run in its own transaction; one is already open ",
+    "on this connection.", call. = FALSE
+  )
   provisional_id <- paste0("provisional:", release_id)
   attempt_id <- current_attempt_id(con, release_id)
-  outer <- project_transaction_open(con)
+  window_key <- paste0(project_connection_key(con), ":candidate_window")
   restore <- function() {
     saved <- DBI::dbGetQuery(con, "SELECT count(*) AS n FROM candidate_pointer_saved")$n[[1]]
     if (saved) {
@@ -598,10 +625,21 @@ with_candidate_release_pointer <- function(con, release_id, code) {
       "DELETE FROM", decisions, "WHERE data_release_id =", sql_string(provisional_id)
     ))
   }
-  if (!outer) project_begin_transaction(con)
+  project_begin_transaction(con)
+  assign(window_key, TRUE, envir = PROJECT_TRANSACTIONS)
   finished <- FALSE
-  on.exit(if (!finished) {
-    if (outer) try(restore(), silent = TRUE) else project_rollback_transaction(con)
+  on.exit({
+    assign(window_key, FALSE, envir = PROJECT_TRANSACTIONS)
+    if (!finished) {
+      if (project_transaction_open(con)) {
+        project_rollback_transaction(con)
+      } else {
+        # Closed underneath the register (a bare DBI call): whatever reached
+        # disk is put back in autocommit.
+        try(restore(), silent = TRUE)
+      }
+      try(DBI::dbExecute(con, "DROP TABLE IF EXISTS candidate_pointer_saved"), silent = TRUE)
+    }
   }, add = TRUE)
   DBI::dbExecute(con, paste(
     "CREATE OR REPLACE TEMP TABLE candidate_pointer_saved AS SELECT * FROM", pointer
@@ -658,7 +696,8 @@ with_candidate_release_pointer <- function(con, release_id, code) {
     "the validation window is rolled back.", call. = FALSE
   )
   DBI::dbExecute(con, "DROP TABLE candidate_pointer_saved")
-  if (!outer) project_commit_transaction(con)
+  assign(window_key, FALSE, envir = PROJECT_TRANSACTIONS)
+  project_commit_transaction(con)
   finished <- TRUE
   result
 }

@@ -3283,7 +3283,9 @@ validate_database <- function(con, manifest, release_id, root, db_path = NULL,
   # layers exist precisely so that question has an answer.
   unassigned <- DBI::dbGetQuery(con, paste(
     "SELECT table_name FROM duckdb_tables()",
-    "WHERE schema_name = 'main' AND NOT internal ORDER BY table_name"
+    # Temporary tables belong to the session, not to the database file; the
+    # candidate window keeps its saved pointer in one.
+    "WHERE schema_name = 'main' AND NOT internal AND NOT temporary ORDER BY table_name"
   ))$table_name
   if (length(unassigned)) insert_quality_flag(
     con, release_id, "warning", "storage_layer_unassigned", NA_character_,

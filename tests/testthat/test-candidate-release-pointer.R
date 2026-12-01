@@ -344,6 +344,49 @@ testthat::test_that("BK-1: the release gate judges the candidate's marts", {
   testthat::expect_true("mart_exposes_unvalidated_rows" %in% candidate_flags(con, "error"))
 })
 
+# BK-2. The window owns its transaction: nothing outside may hold it open and
+# nothing inside may close it.
+testthat::test_that("BK-2: the window refuses to run inside a caller's transaction", {
+  con <- pointer_fixture()
+  before <- pointer_snapshot(con)
+  project_begin_transaction(con)
+  testthat::expect_error(
+    with_candidate_release_pointer(con, "release:candidate", TRUE),
+    "its own transaction"
+  )
+  project_rollback_transaction(con)
+  testthat::expect_identical(pointer_snapshot(con), before)
+})
+
+testthat::test_that("BK-2: a commit inside the window is refused before it reaches DuckDB", {
+  con <- pointer_fixture()
+  before <- pointer_snapshot(con)
+  decisions <- DBI::dbGetQuery(con, "SELECT * FROM audit.data_releases ORDER BY 1")
+  testthat::expect_error(with_candidate_release_pointer(con, "release:candidate", {
+    project_commit_transaction(con)
+    stop("validation crashed after committing")
+  }), "provisional")
+  testthat::expect_identical(pointer_snapshot(con), before)
+  testthat::expect_identical(DBI::dbGetQuery(con, "SELECT * FROM audit.data_releases ORDER BY 1"), decisions)
+  testthat::expect_false(project_transaction_open(con))
+  # And the connection is usable afterwards: the window left no state behind.
+  testthat::expect_equal(with_candidate_release_pointer(
+    con, "release:candidate", pointer_snapshot(con)$source_bundle_id
+  ), "release:candidate")
+})
+
+testthat::test_that("BK-2: the saved pointer copy is not reported as an unassigned table", {
+  con <- pointer_fixture(reviewed = TRUE)
+  platform_fixture(con)
+  validate_database(con, tibble::tibble(vintage_id = "fixture:v1", source_id = "fixture"),
+                    "release:candidate", candidate_root(), db_path = NULL)
+  detail <- DBI::dbGetQuery(con, paste(
+    "SELECT detail FROM audit.quality_flags WHERE release_id = 'release:candidate'",
+    "AND check_name = 'storage_layer_unassigned'"
+  ))$detail
+  testthat::expect_false(any(grepl("candidate_pointer_saved", detail, fixed = TRUE)))
+})
+
 testthat::test_that("BK-1: the statistical screens judge the candidate", {
   con <- pointer_fixture(periods = as.Date(c("2024-01-31", "2024-03-31")))
   before <- pointer_snapshot(con)
