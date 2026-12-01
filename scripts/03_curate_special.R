@@ -64,27 +64,33 @@ attach_surrogate_keys <- function(con, events) {
 # that selects it drops every period it restated unchanged from the current
 # views, the catalogue and the temporal gate.
 #
-# Two independent tests, either of which stops the update:
+# The guard does not try to reconstruct, from events, what a legacy vintage
+# should have held: ingestion order is only first_ingested_at, which a retry
+# keeps and which may be missing or tied, and a later tombstone can mask a gap.
+# A vintage is accepted only on positive evidence, checked in this order:
 #
-# - Against the vintage's own snapshot, where the parser kept one: every
-#   series-period the snapshot holds a value for must be a live event of the
-#   vintage. This does not depend on ingestion order at all.
-# - Against the vintages ingested before it: a full statement has an event,
-#   value or tombstone, for every series-period of its source that the latest
-#   of those statements still published; that is what the writer compares
-#   against. first_ingested_at is kept from a vintage's first registration, so a
-#   retried vintage may have been written after vintages that look later, and a
-#   missing or tied time says nothing about order -- those vintages are compared
-#   as if they came first rather than exempted.
+# 1. Its own snapshot, where the parser kept one, must have a live event for
+#    every series-period it holds a value for. A gap stops the update whatever
+#    else holds.
+# 2. vintage_statement_writes has a row for it: write_sparse_series() wrote it
+#    as a whole statement, in the same transaction as its events.
+# 3. It has a snapshot (and passed 1).
+# 4. No other vintage has events for its source, or it is the first of them by
+#    a known, strict first_ingested_at. The legacy writer compared a vintage
+#    against earlier events only, so the first one wrote every observation.
 #
-# A gap is a legacy sparse vintage. This stops; it never completes the data,
-# because the missing values have to come from the vintage's own workbook.
+# Anything else fails closed: an unknown or tied order, and a legacy vintage
+# after the first with no snapshot, are refused rather than guessed. This
+# stops; it never completes the data, because the missing values have to come
+# from the vintage's own workbook.
 VINTAGE_SNAPSHOT_TABLES <- c(
   "documented_series_snapshot", "consumer_confidence_snapshot",
   "eve_expectations_snapshot", "fx_operations_snapshot"
 )
 
-vintage_snapshot_gaps_sql <- function(con, vintage_id, events) {
+VINTAGE_STATEMENT_CONTRACT <- "whole_statement_28fad59"
+
+vintage_snapshot_rows_sql <- function(con, vintage_id) {
   parts <- character()
   for (table in VINTAGE_SNAPSHOT_TABLES) {
     if (!database_object_exists(con, table)) next
@@ -98,53 +104,89 @@ vintage_snapshot_gaps_sql <- function(con, vintage_id, events) {
     ))
   }
   if (!length(parts)) return(NULL)
-  paste0(
-    "SELECT s.series_id, s.period FROM (", paste(parts, collapse = " UNION "), ") s",
-    " WHERE NOT EXISTS (SELECT 1 FROM ", events, " x WHERE x.vintage_id = ", sql_string(vintage_id),
-    " AND x.series_id = s.series_id AND x.period = s.period AND NOT x.is_deleted)"
-  )
+  paste(parts, collapse = " UNION ")
 }
 
-assert_vintage_statement_complete <- function(con, item) {
-  events <- project_qualified_name("fact_series_events")
-  prior_gaps <- paste0(
-    "WITH v AS (SELECT vintage_id, source_id, first_ingested_at FROM ",
-    project_qualified_name("source_files"), " WHERE vintage_id = ", sql_string(item$vintage_id), "),",
-    " prior AS (SELECT e.series_id, e.period, e.is_deleted, row_number() OVER (",
-    "   PARTITION BY e.series_id, e.period",
-    "   ORDER BY e.publication_date DESC NULLS LAST, e.vintage_id DESC) AS rn",
-    "  FROM ", events, " e JOIN ", project_qualified_name("source_files"), " f USING (vintage_id)",
-    "  JOIN ", project_qualified_name("dim_series"), " d ON d.series_id = e.series_id",
-    "  JOIN v ON d.source_id = v.source_id",
-    "  WHERE e.vintage_id <> v.vintage_id",
-    "  AND coalesce(f.first_ingested_at <= v.first_ingested_at, TRUE))",
-    " SELECT p.series_id, p.period FROM prior p WHERE p.rn = 1 AND NOT p.is_deleted AND NOT EXISTS (",
-    "  SELECT 1 FROM ", events, " x WHERE x.vintage_id = ", sql_string(item$vintage_id),
-    "  AND x.series_id = p.series_id AND x.period = p.period)"
-  )
-  snapshot_gaps <- vintage_snapshot_gaps_sql(con, item$vintage_id, events)
-  gaps <- DBI::dbGetQuery(con, paste0(
-    "SELECT count(*) AS n, count(DISTINCT series_id) AS series,",
-    " min(series_id || ' ' || CAST(period AS VARCHAR)) AS example FROM (",
-    prior_gaps, if (!is.null(snapshot_gaps)) paste0(" UNION ", snapshot_gaps), ")"
-  ))
-  if (!gaps$n[[1]]) return(invisible(TRUE))
+vintage_statement_refusal <- function(item, reason) {
   stop(
-    "Vintage ", item$vintage_id, " of source ", item$source_id, " is stored without its full ",
-    "statement: it has no event for ", gaps$n[[1]], " series-period(s) across ", gaps$series[[1]],
-    " series that its own snapshot records or that the vintages ingested before it (or at an ",
-    "unknown time) still publish (e.g. ", gaps$example[[1]], "). ",
-    "It was written before each vintage recorded its whole statement (commit 28fad59), and ",
-    "reusing it would drop those periods from the current views, the catalogue and the temporal ",
-    "gate. Nothing has been completed or changed. Remediation: build a fresh database from ",
-    "input_archive/ with rebuild_from_archive.R, which re-ingests every vintage with the current ",
-    "writer and never overwrites production; check it, then run this update against it.",
+    "Vintage ", item$vintage_id, " of source ", item$source_id, " cannot be reused: ", reason, " ",
+    "Before commit 28fad59 a vintage recorded only the periods it changed, and reusing such a ",
+    "vintage would drop every period it restated unchanged from the current views, the catalogue ",
+    "and the temporal gate. Nothing has been completed or changed. Remediation: build a fresh ",
+    "database from input_archive/ with rebuild_from_archive.R, which re-ingests every vintage with ",
+    "the current writer and never overwrites production; check it, then run this update against it.",
     call. = FALSE
   )
 }
 
+assert_vintage_statement_complete <- function(con, item) {
+  vintage <- sql_string(item$vintage_id)
+  events <- project_qualified_name("fact_series_events")
+  sources <- project_qualified_name("source_files")
+  snapshot <- vintage_snapshot_rows_sql(con, item$vintage_id)
+  if (!is.null(snapshot)) {
+    gaps <- DBI::dbGetQuery(con, paste0(
+      "SELECT count(*) AS n, count(DISTINCT series_id) AS series,",
+      " min(series_id || ' ' || CAST(period AS VARCHAR)) AS example FROM (", snapshot, ") s",
+      " WHERE NOT EXISTS (SELECT 1 FROM ", events, " x WHERE x.vintage_id = ", vintage,
+      " AND x.series_id = s.series_id AND x.period = s.period AND NOT x.is_deleted)"
+    ))
+    if (gaps$n[[1]]) vintage_statement_refusal(item, paste0(
+      "it has no live event for ", gaps$n[[1]], " series-period(s) across ", gaps$series[[1]],
+      " series that its own snapshot records (e.g. ", gaps$example[[1]], ")."
+    ))
+  }
+  if (database_object_exists(con, "vintage_statement_writes") && DBI::dbGetQuery(con, paste0(
+    "SELECT count(*) AS n FROM ", project_qualified_name("vintage_statement_writes"),
+    " WHERE vintage_id = ", vintage
+  ))$n[[1]]) return(invisible(TRUE))
+  if (!is.null(snapshot) && DBI::dbGetQuery(con, paste0(
+    "SELECT count(*) AS n FROM (", snapshot, ")"
+  ))$n[[1]]) return(invisible(TRUE))
+  registered <- DBI::dbGetQuery(con, paste0(
+    "SELECT source_id, first_ingested_at FROM ", sources, " WHERE vintage_id = ", vintage
+  ))
+  if (!nrow(registered)) vintage_statement_refusal(item, paste0(
+    "it is not registered in source_files, so its ingestion order is unknown, and it was not ",
+    "written as a whole statement."
+  ))
+  source <- sql_string(dplyr::coalesce(registered$source_id[[1]], item$source_id))
+  # Every other vintage holding events for the source: through source_files, and
+  # through the series dimension in case a vintage is missing from source_files.
+  # A vintage with no events could not have been what the legacy writer compared
+  # against, so it does not count.
+  peers <- DBI::dbGetQuery(con, paste0(
+    "WITH p AS (",
+    " SELECT DISTINCT e.vintage_id FROM ", events, " e JOIN ",
+    project_qualified_name("dim_series"), " d ON d.series_id = e.series_id",
+    " WHERE d.source_id = ", source, " AND e.vintage_id <> ", vintage,
+    " UNION SELECT f.vintage_id FROM ", sources, " f WHERE f.source_id = ", source,
+    " AND f.vintage_id <> ", vintage,
+    " AND EXISTS (SELECT 1 FROM ", events, " x WHERE x.vintage_id = f.vintage_id))",
+    " SELECT count(*) AS n,",
+    " count(*) FILTER (WHERE f.first_ingested_at IS NULL) AS unknown,",
+    " count(*) FILTER (WHERE f.first_ingested_at <= v.first_ingested_at) AS not_later",
+    " FROM p LEFT JOIN ", sources, " f USING (vintage_id),",
+    " (SELECT first_ingested_at FROM ", sources, " WHERE vintage_id = ", vintage, ") v"
+  ))
+  if (!peers$n[[1]]) return(invisible(TRUE))
+  if (is.na(registered$first_ingested_at[[1]]) || peers$unknown[[1]]) vintage_statement_refusal(
+    item, paste0(
+      "its ingestion order relative to the ", peers$n[[1]], " other vintage(s) of its source is ",
+      "unknown (first_ingested_at is missing), so it cannot be shown to be the first; it has no ",
+      "snapshot to check it against, and it was not written as a whole statement."
+    )
+  )
+  if (peers$not_later[[1]]) vintage_statement_refusal(item, paste0(
+    "it is not the first vintage of its source by a strict ingestion order (", peers$not_later[[1]],
+    " other vintage(s) were ingested before it or at the same time); it has no snapshot to check ",
+    "it against, and it was not written as a whole statement."
+  ))
+  invisible(TRUE)
+}
+
 write_sparse_series <- function(con, observations, series_meta, item, publication_date) {
-  ensure_series_dimension(con, series_meta)
+  # The vintage is checked before anything is written for it, dim_series included.
   existing_vintage <- DBI::dbGetQuery(con, paste0(
     "SELECT COUNT(*) AS n FROM fact_series_events WHERE vintage_id = ", sql_string(item$vintage_id)
   ))$n[[1]]
@@ -152,6 +194,7 @@ write_sparse_series <- function(con, observations, series_meta, item, publicatio
     assert_vintage_statement_complete(con, item)
     return(invisible(0L))
   }
+  ensure_series_dimension(con, series_meta)
   observations <- observations %>%
     transmute(series_id, period = as.Date(period), value = as.numeric(value)) %>%
     filter(!is.na(period), !is.na(value)) %>% distinct(series_id, period, .keep_all = TRUE)
@@ -202,6 +245,13 @@ write_sparse_series <- function(con, observations, series_meta, item, publicatio
   if (nrow(events)) DBI::dbWriteTable(
     con, "fact_series_events", attach_surrogate_keys(con, events), append = TRUE
   )
+  # The evidence assert_vintage_statement_complete() accepts for a vintage that
+  # is neither the first of its source nor covered by a snapshot.
+  DBI::dbExecute(con, paste0(
+    "INSERT INTO ", project_qualified_name("vintage_statement_writes"),
+    " VALUES (", sql_string(item$vintage_id), ", ", sql_string(VINTAGE_STATEMENT_CONTRACT),
+    ", current_timestamp) ON CONFLICT DO NOTHING"
+  ))
   changed_revisions <- compared %>% filter(changed, !is.na(previous_vintage_id)) %>% transmute(
     revision_id = vapply(paste(series_id, period, previous_vintage_id, item$vintage_id, sep = "|"), digest::digest, character(1), algo = "sha256", serialize = FALSE),
     series_id, period, previous_value, new_value = value, previous_vintage_id,

@@ -712,6 +712,22 @@ write_pipeline_timings <- function(con, attempt_id, release_id, item, timings) {
   invisible(TRUE)
 }
 
+# The vintages the per-source loop below would reuse are exactly the completed
+# ones; a vintage stored before full statements stops the update here rather
+# than being reused with periods missing.
+assert_reused_vintages_complete <- function(con, manifest) {
+  for (i in seq_len(nrow(manifest))) {
+    item <- manifest[i, ]
+    if (!source_vintage_exists(con, item$vintage_id)) next
+    status <- DBI::dbGetQuery(con, paste0(
+      "SELECT ingestion_status FROM ", project_qualified_name("source_files"),
+      " WHERE vintage_id = ", sql_string(item$vintage_id)
+    ))$ingestion_status[[1]]
+    if (identical(status, "completed")) assert_vintage_statement_complete(con, item)
+  }
+  invisible(TRUE)
+}
+
 run_manifest_pipeline <- function(root, registry, manifest, resolution_issues = tibble(),
                                   db_path = file.path(root, "database", "paraguay_macro_pilot.duckdb"),
                                   artifact_path = db_path) {
@@ -725,6 +741,11 @@ run_manifest_pipeline <- function(root, registry, manifest, resolution_issues = 
   con <- connect_project_database(db_path)
   on.exit(DBI::dbDisconnect(con, shutdown = TRUE), add = TRUE)
   initialize_database(con, root)
+  # Every completed vintage this bundle would reuse is checked before the
+  # release is staged or anything is written for it -- release, attempt,
+  # release_sources, dim_series, events -- so a refusal leaves no partial trace.
+  # See assert_vintage_statement_complete() in 03_curate_special.R.
+  assert_reused_vintages_complete(con, manifest)
   # Staged, not published -- unless this release was already accepted, in which
   # case it stays accepted while its content is rebuilt and the decision is
   # re-made at the end. The last accepted data is never withdrawn by the act of
@@ -774,9 +795,7 @@ run_manifest_pipeline <- function(root, registry, manifest, resolution_issues = 
     ))$ingestion_status[[1]] else NA_character_
     if (!is.na(previous_status) && previous_status == "completed") {
       reuse_started <- proc.time()[["elapsed"]]
-      # A vintage stored before full statements stops the update here rather
-      # than being reused with periods missing; see 03_curate_special.R.
-      assert_vintage_statement_complete(con, item)
+      # Already checked by assert_reused_vintages_complete() before staging.
       # An unchanged file never reaches record_source_metadata(), so this is the
       # only place an operator's newly recorded official release date can reach a
       # vintage that is being reused. The mirrors follow it in the same step.

@@ -1324,6 +1324,11 @@ DATABASE_TABLE_STATEMENTS <- c(
   "CREATE TABLE IF NOT EXISTS schema_version (version INTEGER PRIMARY KEY, applied_at TIMESTAMP, description VARCHAR)",
   "CREATE TABLE IF NOT EXISTS ingestion_runs (release_id VARCHAR PRIMARY KEY, executed_at TIMESTAMP, status VARCHAR, source_count INTEGER, error_count INTEGER, warning_count INTEGER)",
   "CREATE TABLE IF NOT EXISTS ingestion_stage_timings (attempt_id VARCHAR, release_id VARCHAR, vintage_id VARCHAR, source_id VARCHAR, stage VARCHAR, elapsed_seconds DOUBLE, recorded_at TIMESTAMP)",
+  # One row per vintage whose events write_sparse_series() wrote as the
+  # vintage's whole statement. Written in the same transaction as the events;
+  # a vintage without a row was stored before this record existed. See
+  # assert_vintage_statement_complete().
+  "CREATE TABLE IF NOT EXISTS vintage_statement_writes (vintage_id VARCHAR PRIMARY KEY, statement_contract VARCHAR NOT NULL, written_at TIMESTAMP NOT NULL)",
   "CREATE TABLE IF NOT EXISTS release_sources (release_id VARCHAR, source_id VARCHAR, vintage_id VARCHAR, PRIMARY KEY (release_id, vintage_id))",
   "CREATE TABLE IF NOT EXISTS source_files (vintage_id VARCHAR PRIMARY KEY, first_ingested_release_id VARCHAR, source_id VARCHAR, source_label VARCHAR, publisher VARCHAR, source_format VARCHAR, source_file VARCHAR, source_path VARCHAR, archive_path VARCHAR, sha256 VARCHAR, size_bytes BIGINT, publication_date DATE, publication_date_source VARCHAR, first_ingested_at TIMESTAMP, ingestion_status VARCHAR)",
   "CREATE TABLE IF NOT EXISTS source_sheets (vintage_id VARCHAR, release_id VARCHAR, source_id VARCHAR, source_file VARCHAR, sheet_name VARCHAR, used_rows BIGINT, used_cols BIGINT, content_first_row BIGINT, content_first_col BIGINT, content_last_row BIGINT, content_last_col BIGINT, merge_ranges VARCHAR, formula_cells BIGINT, hidden_rows VARCHAR, hidden_columns VARCHAR, ingest_mode VARCHAR, structure_signature VARCHAR)",

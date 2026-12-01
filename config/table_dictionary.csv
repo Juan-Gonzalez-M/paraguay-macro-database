@@ -3,6 +3,7 @@ schema_version,metadata,schema version,Database schema migration history,append 
 ingestion_runs,metadata,deterministic release bundle,Operational status of each reproducible input bundle,one row per release_id
 ingestion_stage_timings,metadata,release-source-stage,Elapsed runtime by source and pipeline stage for performance diagnosis,replaced for each deterministic release run
 release_sources,metadata,release-vintage link,Maps a release bundle to source vintages,idempotent append
+vintage_statement_writes,metadata,source vintage,Vintages whose series events were written as the whole statement by the current writer,append once per vintage
 source_files,metadata,source content hash,Publisher format path hash publication date and ingestion status,one row per source hash
 source_sheets,metadata,source vintage-sheet,Declared worksheet dimensions plus meaningful content bounds and layout inventory,append by vintage
 reference_table_loads,metadata,reference vintage-sheet-table,Named semantic-reference table counts and signatures,append by vintage

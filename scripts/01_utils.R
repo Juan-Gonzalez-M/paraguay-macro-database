@@ -157,6 +157,7 @@ PROJECT_TABLE_SCHEMA <- c(
   unit_overrides = "canonical",
   # audit: governance and release evidence
   schema_version = "audit", ingestion_runs = "audit", ingestion_stage_timings = "audit",
+  vintage_statement_writes = "audit",
   release_sources = "audit", structure_checks = "audit", quality_flags = "audit",
   table_status = "audit", table_domains = "audit", source_grains = "audit",
   table_reconciliation = "audit", reconciliation_cell_rules = "audit",

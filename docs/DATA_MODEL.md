@@ -54,11 +54,20 @@ written in full because a bundle names one vintage per source: replacing a workb
 without its predecessor, and an unchanged period recorded only in the superseded vintage would drop
 out of every current view. Vintages ingested before this rule may still be sparse; they leave the
 current views only when a later vintage of the same source replaces them, and that vintage is full.
-A stored vintage that would be reused (by the pipeline or by the writer) without a live event for
-every series-period its own snapshot records, or without an event for every series-period the
-vintages of its source ingested before it (or at an unknown or tied time) still publish, stops the update with an
-explicit error (`assert_vintage_statement_complete()`); nothing is completed in place, and the
-remedy is a rebuild from `input_archive/` with `rebuild_from_archive.R`.
+`audit.vintage_statement_writes` has one row per vintage whose events `write_sparse_series()` wrote
+as its whole statement, in the same transaction as the events; vintages stored before it existed
+have no row. A stored vintage that would be reused (by the pipeline or by the writer) must show
+positive evidence that it is complete (`assert_vintage_statement_complete()`): a live event for
+every series-period its own snapshot records, where it has one, and then either a
+`vintage_statement_writes` row, a snapshot, or being the first vintage with events for its source by
+a known, strict `first_ingested_at`. An unknown or tied order, or a vintage after the first with
+neither a row nor a snapshot, fails closed: the guard does not reconstruct from events what a
+legacy vintage should have held. The pipeline checks every vintage it would reuse before it stages
+the release or writes anything for the bundle, and the writer checks before it touches
+`dim_series`. Nothing is completed in place; the remedy is a rebuild from `input_archive/` with
+`rebuild_from_archive.R`, which writes every vintage with the current writer. A legacy vintage that
+is first by `first_ingested_at` but was written by a retry after a later-registered vintage, and has
+no snapshot, still passes: no stored evidence distinguishes it.
 
 `v_series_latest` selects the newest event of a published vintage, suppresses tombstones and returns
 **realized observations only**. `v_publisher_statement_latest` is the same with the publisher's

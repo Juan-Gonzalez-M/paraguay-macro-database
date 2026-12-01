@@ -160,3 +160,101 @@ testthat::test_that("an older vintage ingested later is not mistaken for a spars
   )
   testthat::expect_silent(assert_vintage_statement_complete(con, sparse_item("test:v0")))
 })
+
+# The guard does not reconstruct the order in which events were written. It
+# accepts a vintage the current writer marked as a whole statement, one that
+# matches its own snapshot, or the first vintage of its source by a known,
+# strict ingestion order. Anything else fails closed.
+legacy_events <- function(con, vintage_id, periods, values, publication_date, deleted = FALSE) {
+  ensure_series_dimension(con, sparse_meta)
+  DBI::dbWriteTable(con, "fact_series_events", attach_surrogate_keys(con, tibble::tibble(
+    series_id = "test:series", period = as.Date(periods), value = values,
+    vintage_id = vintage_id, publication_date = as.Date(publication_date),
+    value_hash = "legacy", is_deleted = deleted, source_file = paste0(vintage_id, ".xlsx")
+  )), append = TRUE)
+}
+
+testthat::test_that("BR-3: a later tombstone in an unordered vintage does not hide a gap", {
+  for (ambiguous_time in list(NA, "2026-04-16 10:00:00")) {
+    con <- sparse_fixture()
+    seed_first_vintage(con)
+    # Ingested at an unknown time (or tied with v2), published later, and
+    # withdrawing January: ranked first, its tombstone used to cover v2's gap.
+    register_vintage(con, "test:vx", "2026-05-15", ambiguous_time)
+    legacy_events(con, "test:vx", "2026-01-31", NA_real_, "2026-05-15", deleted = TRUE)
+    seed_legacy_sparse_vintage(con)
+    testthat::expect_error(
+      assert_vintage_statement_complete(con, sparse_item("test:v2")), "rebuild_from_archive.R"
+    )
+  }
+})
+
+testthat::test_that("a legacy vintage after the first, without a snapshot, fails closed", {
+  con <- sparse_fixture()
+  register_vintage(con, "test:v1", "2026-03-15", "2026-03-16 10:00:00")
+  legacy_events(con, "test:v1", "2026-02-28", 43, "2026-03-15")
+  # Every period v1 still publishes has an event in v2, so no gap is visible;
+  # but nothing shows that v2 was written as a whole statement.
+  register_vintage(con, "test:v2", "2026-04-15", "2026-04-16 10:00:00")
+  legacy_events(con, "test:v2", c("2026-02-28", "2026-03-31"), c(44, 45), "2026-04-15")
+  testthat::expect_error(assert_vintage_statement_complete(con, sparse_item("test:v2")), "28fad59")
+})
+
+testthat::test_that("the first vintage of its source passes, even when stored by the legacy writer", {
+  con <- sparse_fixture()
+  register_vintage(con, "test:v1", "2026-03-15", "2026-03-16 10:00:00")
+  legacy_events(con, "test:v1", c("2026-01-31", "2026-02-28"), c(42, 43), "2026-03-15")
+  testthat::expect_silent(assert_vintage_statement_complete(con, sparse_item("test:v1")))
+  # A later vintage does not change that, as long as the order is strict.
+  register_vintage(con, "test:v2", "2026-04-15", "2026-04-16 10:00:00")
+  legacy_events(con, "test:v2", "2026-02-28", 44, "2026-04-15")
+  testthat::expect_silent(assert_vintage_statement_complete(con, sparse_item("test:v1")))
+  # A peer at an unknown time makes "first" unknowable.
+  register_vintage(con, "test:vx", "2026-05-15", NA)
+  legacy_events(con, "test:vx", "2026-02-28", 46, "2026-05-15")
+  testthat::expect_error(assert_vintage_statement_complete(con, sparse_item("test:v1")), "order")
+})
+
+testthat::test_that("BR-5: the writer checks the vintage before touching dim_series", {
+  con <- sparse_fixture()
+  seed_first_vintage(con)
+  seed_legacy_sparse_vintage(con)
+  new_meta <- dplyr::mutate(sparse_meta, series_id = "test:other")
+  testthat::expect_error(write_sparse_series(
+    con, tibble::tibble(series_id = "test:other", period = as.Date("2026-02-28"), value = 1),
+    new_meta, sparse_item("test:v2"), as.Date("2026-04-15")
+  ), "28fad59")
+  testthat::expect_equal(DBI::dbGetQuery(con,
+    "SELECT count(*) AS n FROM canonical.dim_series WHERE series_id = 'test:other'"
+  )$n[[1]], 0)
+})
+
+testthat::test_that("BR-5: a rejected reuse leaves no release, link or attempt behind", {
+  root <- tempfile("sparse_guard_")
+  dir.create(root); ensure_dirs(root)
+  withr::defer(unlink(root, recursive = TRUE))
+  file.copy(file.path(project_test_root, "config"), root, recursive = TRUE)
+  db_path <- file.path(root, "database", "guard.duckdb")
+  con <- connect_project_database(db_path)
+  initialize_database(con, root)
+  seed_first_vintage(con)
+  seed_legacy_sparse_vintage(con)
+  tables <- c("releases", "release_sources", "ingestion_run_attempts", "dim_series", "fact_series_events")
+  counts <- function(con) vapply(tables, function(table) as.numeric(DBI::dbGetQuery(con, paste0(
+    "SELECT count(*) AS n FROM ", project_qualified_name(table)
+  ))$n[[1]]), numeric(1))
+  before <- counts(con)
+  DBI::dbDisconnect(con, shutdown = TRUE)
+  manifest <- tibble::tibble(
+    source_id = "test", source_label = "test", publisher = "test", source_format = "xlsx",
+    ingest_mode = "test", semantic_status = "curated", path = file.path(root, "test-v2.xlsx"),
+    source_file = "test:v2.xlsx", sha256 = "test:v2", vintage_id = "test:v2"
+  )
+  testthat::expect_error(
+    run_manifest_pipeline(root, tibble::tibble(), manifest, db_path = db_path),
+    "rebuild_from_archive.R"
+  )
+  con <- connect_project_database(db_path)
+  on.exit(DBI::dbDisconnect(con, shutdown = TRUE), add = TRUE)
+  testthat::expect_equal(counts(con), before)
+})
