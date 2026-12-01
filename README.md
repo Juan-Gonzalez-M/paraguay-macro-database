@@ -54,7 +54,7 @@ input/current/<source>/   ->  hash + immutable archive (input_archive/)
                                          no:  candidate retained, published file untouched
 ```
 
-The code builds and migrates databases to schema v51 (see [docs/SCHEMA_MIGRATIONS.md](docs/SCHEMA_MIGRATIONS.md)).
+The code builds and migrates databases to schema v52 (see [docs/SCHEMA_MIGRATIONS.md](docs/SCHEMA_MIGRATIONS.md)).
 
 Storage is split into layers, each with one responsibility:
 
