@@ -39,3 +39,16 @@ Open work that is known and deliberately not done yet. Each item states why it i
   edition. A 2027 edition will not be found. Widening the pattern alone is not enough: the guard in
   `scripts/03_curate_documented.R` (around line 1834) requires "2017…2026" in the EPHC title.
   Accepting a new edition is a parser repair, with its own accepted region and tests.
+
+## Vintage history
+
+- **As-of history depends on ingestion order.** A tombstone is written by the vintage that omits a
+  period, and only for periods the database already held when that vintage was ingested. If a later
+  vintage `v2` that omits January is ingested before an earlier vintage `v1` that published it,
+  `v2` never records the tombstone for January. When both vintages are published,
+  `research.observations_as_of()` can then return January from `v1` at a cutoff where `v2` was
+  already available. The current views and the catalogue of a bundle that selects only `v2` are not
+  affected. Full per-vintage statements (commit 28fad59) do not close this: the fix is to resolve
+  the statement in force at the cutoff, or to rebuild the tombstones with vintages ordered by
+  publication, and either one changes what the as-of interface returns for existing history.
+  Audit reference: RZ-8.
