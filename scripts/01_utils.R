@@ -572,6 +572,34 @@ promote_data_release <- function(con, data_release_id, source_bundle_id,
 # run_quality_screens() judge the candidate and run inside it.
 PROVISIONAL_POINTER_MARK <- "provisional_candidate_validation"
 
+# The published file is <root>/database/paraguay_macro_pilot.duckdb, whatever
+# the root. The provisional window writes to whatever file its connection holds,
+# and only the promotion boundary keeps that file out of production -- so the
+# window must never hold the published file itself. Recognised by its place in
+# the layout, after resolving symlinks, so that no root, relative path or link
+# can smuggle it in.
+PRODUCTION_DATABASE_FILE <- "paraguay_macro_pilot.duckdb"
+
+production_database_path <- function(root) file.path(root, "database", PRODUCTION_DATABASE_FILE)
+
+is_production_database_path <- function(path) {
+  if (is.null(path) || length(path) != 1L || is.na(path) || !nzchar(path) ||
+      identical(path, ":memory:")) return(FALSE)
+  resolved <- if (file.exists(path)) normalizePath(path, winslash = "/") else file.path(
+    normalizePath(dirname(path), winslash = "/", mustWork = FALSE), basename(path)
+  )
+  identical(basename(resolved), PRODUCTION_DATABASE_FILE) &&
+    identical(basename(dirname(resolved)), "database")
+}
+
+# The file a connection writes to; NA for an in-memory database.
+connection_database_path <- function(con) {
+  path <- DBI::dbGetQuery(con, paste(
+    "SELECT path FROM duckdb_databases() WHERE database_name = current_database()"
+  ))$path
+  if (!length(path)) NA_character_ else path[[1]]
+}
+
 # The pointer row with its timestamp as text, so it can be put back and compared
 # exactly rather than through an R round trip of a TIMESTAMP.
 candidate_pointer_row <- function(con) {
@@ -585,6 +613,11 @@ with_candidate_release_pointer <- function(con, release_id, code) {
   if (is.null(release_id) || length(release_id) != 1L || is.na(release_id) ||
       !database_object_exists(con, "active_data_release") ||
       !database_object_exists(con, "data_releases")) return(force(code))
+  if (is_production_database_path(connection_database_path(con))) stop(
+    "The provisional validation window was opened on the published database (",
+    connection_database_path(con), "). It runs only on a candidate copy; nothing was written.",
+    call. = FALSE
+  )
   pointer <- project_qualified_name("active_data_release")
   decisions <- project_qualified_name("data_releases")
   saved <- candidate_pointer_row(con)

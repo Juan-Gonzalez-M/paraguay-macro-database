@@ -729,8 +729,20 @@ assert_reused_vintages_complete <- function(con, manifest) {
 }
 
 run_manifest_pipeline <- function(root, registry, manifest, resolution_issues = tibble(),
-                                  db_path = file.path(root, "database", "paraguay_macro_pilot.duckdb"),
-                                  artifact_path = db_path) {
+                                  db_path, artifact_path = db_path) {
+  # The pipeline writes a provisional pointer and decision while it validates;
+  # only the published file must never receive them. So the target is named by
+  # the caller -- run_isolated_update() passes its candidate copy -- and the
+  # published file is refused before anything opens it for writing.
+  if (missing(db_path) || is.null(db_path) || length(db_path) != 1L || is.na(db_path)) stop(
+    "run_manifest_pipeline() needs an explicit db_path: a candidate copy or a separate ",
+    "rebuild target. Use run_isolated_update() to update the published database.", call. = FALSE
+  )
+  if (is_production_database_path(db_path)) stop(
+    "run_manifest_pipeline() refuses to write to the published database (", db_path, "). ",
+    "Use run_isolated_update(), which builds a candidate copy and promotes it. ",
+    "The published database is untouched.", call. = FALSE
+  )
   if (!nrow(manifest)) stop("The file manifest is empty.", call. = FALSE)
   release_id <- make_release_id(manifest)
   run_started_at <- Sys.time()

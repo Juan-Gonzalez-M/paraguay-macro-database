@@ -466,3 +466,52 @@ testthat::test_that("a direct DBI commit during validation cannot affect product
   testthat::expect_identical(digest::digest(file = production, algo = "sha256"), before)
   testthat::expect_equal(published_value(production), 1)
 })
+
+# BV-1. The provisional window writes its pointer and decision to whatever file
+# it is given; only the promotion boundary keeps a candidate out of production.
+# So the direct entry point must never be handed the published file -- not by
+# default, not by name, not through a link -- and the window itself refuses a
+# connection to it before writing anything.
+testthat::test_that("the pipeline refuses the published database before opening it for writing", {
+  root <- isolation_root()
+  production <- file.path(root, "database", "paraguay_macro_pilot.duckdb")
+  published_fixture_database(production, value = 1)
+  before <- digest::digest(file = production, algo = "sha256")
+  manifest <- tibble::tibble(source_id = "fixture", vintage_id = "fixture:v2")
+  testthat::expect_error(
+    run_manifest_pipeline(root, tibble::tibble(), manifest),
+    "explicit db_path"
+  )
+  testthat::expect_error(
+    run_manifest_pipeline(root, tibble::tibble(), manifest, db_path = production),
+    "refuses to write to the published database"
+  )
+  link <- file.path(root, "database", "candidates", "looks_like_a_candidate.duckdb")
+  testthat::skip_if_not(file.symlink(production, link))
+  testthat::expect_error(
+    run_manifest_pipeline(root, tibble::tibble(), manifest, db_path = link),
+    "refuses to write to the published database"
+  )
+  testthat::expect_identical(digest::digest(file = production, algo = "sha256"), before)
+  testthat::expect_false(file.exists(paste0(production, ".wal")))
+})
+
+testthat::test_that("the provisional window refuses a connection to the published database", {
+  root <- isolation_root()
+  production <- file.path(root, "database", "paraguay_macro_pilot.duckdb")
+  published <- published_fixture_database(production, value = 1)
+  con <- DBI::dbConnect(duckdb::duckdb(), production)
+  pointer_before <- DBI::dbGetQuery(con, "SELECT * FROM audit.active_data_release")
+  decisions_before <- DBI::dbGetQuery(con, "SELECT * FROM audit.data_releases ORDER BY data_release_id")
+  ran <- FALSE
+  testthat::expect_error(
+    with_candidate_release_pointer(con, published$release_id, ran <- TRUE),
+    "opened on the published database"
+  )
+  testthat::expect_false(ran)
+  testthat::expect_identical(DBI::dbGetQuery(con, "SELECT * FROM audit.active_data_release"), pointer_before)
+  testthat::expect_identical(
+    DBI::dbGetQuery(con, "SELECT * FROM audit.data_releases ORDER BY data_release_id"), decisions_before
+  )
+  DBI::dbDisconnect(con, shutdown = TRUE)
+})
