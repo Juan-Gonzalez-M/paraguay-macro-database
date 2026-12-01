@@ -538,6 +538,130 @@ promote_data_release <- function(con, data_release_id, source_bundle_id,
   invisible(TRUE)
 }
 
+# Validation judges the candidate, through a pointer nobody else can see.
+#
+# Every current view, marts.v_research_series and the research and catalogue
+# interfaces filter through active_data_release, and validation runs before the
+# decision -- so the pointer still names the previously accepted product, and
+# the gates that read those views judged the published population. A series
+# entering the research surface for the first time in the candidate escaped the
+# eligibility and evidence gates, a projection only the candidate carried was not
+# seen, and the platform contracts reconciled the predecessor's panel.
+#
+# Inside one transaction this points the active release at the candidate's
+# source bundle, and records a provisional decision row carrying the current
+# attempt so research.quality_flags shows this attempt's flags. `code` runs
+# against that, and the real pointer is then restored from a copy taken in the
+# same transaction and checked equal -- every column, promoted_at included --
+# with the provisional decision gone, before anything commits. Restored rather
+# than rolled back because the checks write flags (and a few audit tables) that
+# must persist, and DuckDB has no savepoints. Uncommitted state is invisible to
+# every other connection, so nothing outside ever sees the provisional pointer,
+# and an error anywhere inside rolls the whole window back.
+#
+# promote_data_release() remains the only thing that moves the pointer for good,
+# and only after an accepted decision. Checks whose object is the real pointer
+# -- validate_active_data_release(), the published-isolation check, the
+# fresh-connection test and the release gate -- run outside this window.
+PROVISIONAL_POINTER_MARK <- "provisional_candidate_validation"
+
+with_candidate_release_pointer <- function(con, release_id, code) {
+  if (is.null(release_id) || length(release_id) != 1L || is.na(release_id) ||
+      !database_object_exists(con, "active_data_release") ||
+      !database_object_exists(con, "data_releases")) return(force(code))
+  pointer <- project_qualified_name("active_data_release")
+  decisions <- project_qualified_name("data_releases")
+  current <- DBI::dbGetQuery(con, paste("SELECT source_bundle_id, promoted_by FROM", pointer))
+  if (nrow(current) == 1L && identical(current$promoted_by[[1]], PROVISIONAL_POINTER_MARK)) {
+    if (!identical(current$source_bundle_id[[1]], release_id)) stop(
+      "A provisional pointer to ", current$source_bundle_id[[1]], " is already open; ",
+      "release ", release_id, " cannot be validated inside it.", call. = FALSE
+    )
+    return(force(code))
+  }
+  provisional_id <- paste0("provisional:", release_id)
+  attempt_id <- current_attempt_id(con, release_id)
+  outer <- project_transaction_open(con)
+  restore <- function() {
+    saved <- DBI::dbGetQuery(con, "SELECT count(*) AS n FROM candidate_pointer_saved")$n[[1]]
+    if (saved) {
+      DBI::dbExecute(con, paste(
+        "UPDATE", pointer, "AS a SET data_release_id = s.data_release_id,",
+        "source_bundle_id = s.source_bundle_id, promoted_at = s.promoted_at,",
+        "promoted_by = s.promoted_by FROM candidate_pointer_saved s WHERE a.singleton = s.singleton"
+      ))
+    } else {
+      DBI::dbExecute(con, paste("DELETE FROM", pointer))
+    }
+    DBI::dbExecute(con, paste(
+      "DELETE FROM", decisions, "WHERE data_release_id =", sql_string(provisional_id)
+    ))
+  }
+  if (!outer) project_begin_transaction(con)
+  finished <- FALSE
+  on.exit(if (!finished) {
+    if (outer) try(restore(), silent = TRUE) else project_rollback_transaction(con)
+  }, add = TRUE)
+  DBI::dbExecute(con, paste(
+    "CREATE OR REPLACE TEMP TABLE candidate_pointer_saved AS SELECT * FROM", pointer
+  ))
+  clash <- DBI::dbGetQuery(con, paste(
+    "SELECT count(*) AS n FROM", decisions, "WHERE data_release_id =", sql_string(provisional_id)
+  ))$n[[1]]
+  if (clash) stop(
+    "A decision row named ", provisional_id, " already exists; a provisional pointer must ",
+    "never have been persisted.", call. = FALSE
+  )
+  DBI::dbExecute(con, paste0(
+    "INSERT INTO ", decisions, " (data_release_id, source_bundle_id, build_id, attempt_id, ",
+    "status, decided_at, decided_by) VALUES (", sql_string(provisional_id), ", ",
+    sql_string(release_id), ", ", sql_string(provisional_id), ", ",
+    if (is.na(attempt_id)) "NULL" else sql_string(attempt_id), ", 'provisional', ",
+    "current_timestamp, ", sql_string(PROVISIONAL_POINTER_MARK), ")"
+  ))
+  if (nrow(current)) {
+    DBI::dbExecute(con, paste0(
+      "UPDATE ", pointer, " SET data_release_id = ", sql_string(provisional_id),
+      ", source_bundle_id = ", sql_string(release_id), ", promoted_at = current_timestamp",
+      ", promoted_by = ", sql_string(PROVISIONAL_POINTER_MARK)
+    ))
+  } else {
+    DBI::dbExecute(con, paste0(
+      "INSERT INTO ", pointer, " VALUES (TRUE, ", sql_string(provisional_id), ", ",
+      sql_string(release_id), ", current_timestamp, ", sql_string(PROVISIONAL_POINTER_MARK), ")"
+    ))
+  }
+  result <- force(code)
+  # Something inside committed: the provisional pointer may have reached disk.
+  # Put the real one back at once and fail the build rather than validate on.
+  if (!project_transaction_open(con)) {
+    try(restore(), silent = TRUE)
+    finished <- TRUE
+    stop(
+      "The transaction holding the provisional candidate pointer was closed by the code ",
+      "running inside it. The real pointer has been restored; the validation is not trustworthy.",
+      call. = FALSE
+    )
+  }
+  restore()
+  drift <- DBI::dbGetQuery(con, paste(
+    "SELECT (SELECT count(*) FROM (SELECT * FROM", pointer,
+    "EXCEPT ALL SELECT * FROM candidate_pointer_saved)) +",
+    "(SELECT count(*) FROM (SELECT * FROM candidate_pointer_saved EXCEPT ALL SELECT * FROM",
+    pointer, ")) +",
+    "(SELECT count(*) FROM", decisions, "WHERE decided_by =", sql_string(PROVISIONAL_POINTER_MARK),
+    "OR status = 'provisional') AS n"
+  ))$n[[1]]
+  if (drift) stop(
+    "The active release pointer could not be restored exactly after candidate validation; ",
+    "the validation window is rolled back.", call. = FALSE
+  )
+  DBI::dbExecute(con, "DROP TABLE candidate_pointer_saved")
+  if (!outer) project_commit_transaction(con)
+  finished <- TRUE
+  result
+}
+
 # Where an object *actually is*, which during a migration is not always where it
 # belongs. relocate_tables_to_storage_layers() has not run yet when
 # initialize_database() first asks what version this database is at, so a

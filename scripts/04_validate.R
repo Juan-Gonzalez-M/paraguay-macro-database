@@ -3156,6 +3156,11 @@ validate_governance_drift <- function(con, release_id) {
 
 validate_database <- function(con, manifest, release_id, root, db_path = NULL,
                               attempt_id = NULL) {
+  # Every check up to the published-interface block judges the candidate, so it
+  # runs with the active release provisionally pointed at this release inside
+  # one transaction, restored before commit; see with_candidate_release_pointer().
+  # Not reindented, so the checks below keep their history.
+  with_candidate_release_pointer(con, release_id, {
   required <- c("source_files", "source_sheets", "report_sheet_versions", "report_sheet_vintages",
                 "report_cell_values", "report_cells", "dim_series", "fact_series_events",
                 "quality_flags", "dim_entity", "dim_currency", "dim_statement_item",
@@ -3310,7 +3315,12 @@ validate_database <- function(con, manifest, release_id, root, db_path = NULL,
   validate_direct_panel_aggregation_safety(con, release_id)
   validate_coverage_dashboard(con, release_id, root)
   validate_row_rejection_accounting(con, release_id, root)
+  })
   # The published interface, checked before the release gate reads the flags.
+  # Outside the provisional window on purpose: the active-release check and the
+  # published-isolation check have the real pointer as their object, the
+  # fresh-connection test cannot run while a transaction is open, and the gate
+  # reads only flags.
   validate_stored_object_qualification(con, release_id)
   validate_active_data_release(con, release_id)
   validate_published_release_filter(con, release_id, root)
