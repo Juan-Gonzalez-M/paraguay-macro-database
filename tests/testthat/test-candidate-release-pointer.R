@@ -352,17 +352,54 @@ testthat::test_that("BK-1: the release gate judges the candidate's marts", {
 # pointer the window found is the one it leaves. (That a provisional pointer
 # that does reach disk cannot reach production is tested at the promotion
 # boundary, in test-build-isolation.R.)
-testthat::test_that("BK-2: inside a caller's transaction the pointer is restored either way", {
+# BV-3. Inside a caller's transaction, a rollback by code in the window would
+# discard the flags already raised and send later queries back to the
+# predecessor, and the exact restore would still pass. So the window refuses
+# to open inside one -- project-registered or bare -- and writes nothing.
+testthat::test_that("BV-3: the window refuses to open inside a caller's transaction", {
   con <- pointer_fixture()
   before <- pointer_snapshot(con)
-  for (close in c(project_commit_transaction, project_rollback_transaction)) {
-    project_begin_transaction(con)
-    testthat::expect_equal(with_candidate_release_pointer(
-      con, "release:candidate", pointer_snapshot(con)$source_bundle_id
-    ), "release:candidate")
-    close(con)
+  decisions <- DBI::dbGetQuery(con, "SELECT * FROM audit.data_releases ORDER BY 1")
+  opens <- list(
+    project = list(begin = project_begin_transaction, end = project_rollback_transaction),
+    bare = list(begin = DBI::dbBegin, end = DBI::dbRollback)
+  )
+  for (open in opens) {
+    open$begin(con)
+    ran <- FALSE
+    testthat::expect_error(
+      with_candidate_release_pointer(con, "release:candidate", ran <- TRUE),
+      "transaction is already open"
+    )
+    testthat::expect_false(ran)
+    open$end(con)
     testthat::expect_identical(pointer_snapshot(con), before)
+    testthat::expect_identical(DBI::dbGetQuery(con, "SELECT * FROM audit.data_releases ORDER BY 1"), decisions)
   }
+  # Outside a transaction the window still opens on the same connection.
+  testthat::expect_equal(with_candidate_release_pointer(
+    con, "release:candidate", pointer_snapshot(con)$source_bundle_id
+  ), "release:candidate")
+})
+
+# BV-4. A decision row that merely shares the provisional ID is someone else's:
+# the window refuses before inserting, and its cleanup never deletes it.
+testthat::test_that("BV-4: a colliding decision ID is refused and left in place", {
+  con <- pointer_fixture()
+  record_data_release_decision(
+    con, "release:candidate", "provisional:release:candidate", NA_character_, 30L,
+    "blocked", 1L, 0L, "fixture"
+  )
+  before <- pointer_snapshot(con)
+  decisions <- DBI::dbGetQuery(con, "SELECT * FROM audit.data_releases ORDER BY 1")
+  ran <- FALSE
+  testthat::expect_error(
+    with_candidate_release_pointer(con, "release:candidate", ran <- TRUE),
+    "already carries a decision"
+  )
+  testthat::expect_false(ran)
+  testthat::expect_identical(pointer_snapshot(con), before)
+  testthat::expect_identical(DBI::dbGetQuery(con, "SELECT * FROM audit.data_releases ORDER BY 1"), decisions)
 })
 
 testthat::test_that("BK-2: a commit inside the window cannot leave the provisional pointer", {

@@ -592,6 +592,18 @@ is_production_database_path <- function(path) {
     identical(basename(dirname(resolved)), "database")
 }
 
+# Whether the connection is inside a transaction, registered or not. DuckDB
+# refuses a nested BEGIN, so a BEGIN that succeeds proves there was none and is
+# closed at once.
+connection_transaction_open <- function(con) {
+  open <- tryCatch({
+    DBI::dbExecute(con, "BEGIN TRANSACTION")
+    FALSE
+  }, error = function(e) TRUE)
+  if (!open) DBI::dbExecute(con, "COMMIT")
+  open
+}
+
 # The file a connection writes to; NA for an in-memory database.
 connection_database_path <- function(con) {
   path <- DBI::dbGetQuery(con, paste(
@@ -628,7 +640,25 @@ with_candidate_release_pointer <- function(con, release_id, code) {
     )
     return(force(code))
   }
+  # The window has no transaction of its own and must not sit inside a
+  # caller's: a rollback by code inside it would discard the flags already
+  # raised and return later queries to the predecessor, and the exact restore
+  # would still pass. Probed on the connection itself, so a bare DBI
+  # transaction is caught as well as a project-registered one.
+  if (project_transaction_open(con) || connection_transaction_open(con)) stop(
+    "with_candidate_release_pointer() must run outside any transaction; a transaction ",
+    "is already open on this connection. Nothing was written.", call. = FALSE
+  )
   provisional_id <- paste0("provisional:", release_id)
+  # An ordinary row that happens to carry the provisional ID is not this
+  # window's to insert over or to delete on the way out.
+  clash <- DBI::dbGetQuery(con, paste(
+    "SELECT count(*) AS n FROM", decisions, "WHERE data_release_id =", sql_string(provisional_id)
+  ))$n[[1]]
+  if (clash) stop(
+    "This database already carries a decision with ID ", provisional_id, "; the validation ",
+    "window will not overwrite or delete it. Nothing was written.", call. = FALSE
+  )
   stale <- DBI::dbGetQuery(con, paste(
     "SELECT count(*) AS n FROM", decisions, "WHERE status = 'provisional' OR decided_by =",
     sql_string(PROVISIONAL_POINTER_MARK)
@@ -648,7 +678,8 @@ with_candidate_release_pointer <- function(con, release_id, code) {
       sql_string(saved$promoted_by[[i]]), ")"
     ))
     DBI::dbExecute(con, paste(
-      "DELETE FROM", decisions, "WHERE data_release_id =", sql_string(provisional_id)
+      "DELETE FROM", decisions, "WHERE data_release_id =", sql_string(provisional_id),
+      "AND status = 'provisional' AND decided_by =", sql_string(PROVISIONAL_POINTER_MARK)
     ))
   }
   restored <- FALSE
