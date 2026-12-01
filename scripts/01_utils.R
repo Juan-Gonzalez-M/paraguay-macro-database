@@ -739,19 +739,26 @@ with_candidate_release_pointer <- function(con, release_id, code, root = NULL) {
 #
 # The decision row alone is not enough: it is immutable and reused by every
 # rebuild of the same build, so a rebuild that died after restoring the pointer
-# leaves the earlier acceptance in place. The copy must also show that the last
-# ingestion attempt for that source bundle finished without errors and closed
-# under this build.
-assert_candidate_promotable <- function(candidate, build_id) {
+# leaves the earlier acceptance in place -- and so does a failed attempt on
+# another bundle, which commits its per-source writes to the same copy before it
+# dies. So the acceptance must belong to the attempt that produced these bytes:
+# the copy's last ingestion attempt, over every bundle, must be the run's own
+# attempt, on the pointer's bundle, closed under this build with zero errors.
+assert_candidate_promotable <- function(candidate, build_id, attempt_id) {
   if (is.null(build_id) || length(build_id) != 1L || is.na(build_id) || !nzchar(build_id)) stop(
     "Promotion needs the run's own build ID; none was given, so the candidate must not be ",
     "promoted. Production is untouched.", call. = FALSE
   )
+  if (missing(attempt_id) || is.null(attempt_id) || length(attempt_id) != 1L ||
+      is.na(attempt_id) || !nzchar(attempt_id)) stop(
+    "Promotion needs the ingestion attempt that produced the candidate; none was given, so ",
+    "the candidate must not be promoted. Production is untouched.", call. = FALSE
+  )
   con <- DBI::dbConnect(duckdb::duckdb(), candidate, read_only = TRUE)
   on.exit(DBI::dbDisconnect(con, shutdown = TRUE), add = TRUE)
   active <- DBI::dbGetQuery(con, paste(
-    "SELECT a.data_release_id, a.promoted_by, d.status FROM audit.active_data_release a",
-    "LEFT JOIN audit.data_releases d USING (data_release_id)"
+    "SELECT a.data_release_id, a.source_bundle_id, a.promoted_by, d.status",
+    "FROM audit.active_data_release a LEFT JOIN audit.data_releases d USING (data_release_id)"
   ))
   provisional <- DBI::dbGetQuery(con, paste(
     "SELECT count(*) AS n FROM audit.data_releases WHERE status = 'provisional' OR decided_by =",
@@ -759,23 +766,28 @@ assert_candidate_promotable <- function(candidate, build_id) {
   ))$n[[1]]
   if (nrow(active) != 1L || identical(active$promoted_by[[1]], PROVISIONAL_POINTER_MARK) ||
       provisional > 0 || !identical(active$status[[1]], "accepted") ||
-      (!is.null(build_id) && !identical(active$data_release_id[[1]], build_id))) stop(
-    "The candidate's active release is not ", if (is.null(build_id)) "an" else paste0(build_id, " under an"),
-    " accepted decision (or it still carries a provisional pointer), so it must not be ",
-    "promoted. Production is untouched.", call. = FALSE
+      !identical(active$data_release_id[[1]], build_id)) stop(
+    "The candidate's active release is not ", build_id, " under an accepted decision ",
+    "(or it still carries a provisional pointer), so it must not be promoted. ",
+    "Production is untouched.", call. = FALSE
   )
+  # An attempt without a start time sorts first, so it can never hide behind
+  # the run's own.
   last_attempt <- DBI::dbGetQuery(con, paste(
-    "SELECT r.attempt_id, r.status, r.build_id FROM audit.ingestion_run_attempts r",
-    "JOIN audit.data_releases d ON r.release_id = d.source_bundle_id",
-    "WHERE d.data_release_id =", sql_string(build_id),
-    "ORDER BY r.started_at DESC, r.attempt_id DESC LIMIT 1"
+    "SELECT attempt_id, release_id, status, build_id, finished_at IS NOT NULL AS finished,",
+    "error_count FROM audit.ingestion_run_attempts",
+    "ORDER BY started_at DESC NULLS FIRST, attempt_id DESC LIMIT 1"
   ))
-  if (nrow(last_attempt) != 1L ||
+  if (nrow(last_attempt) != 1L || !identical(last_attempt$attempt_id[[1]], attempt_id) ||
+      !identical(last_attempt$release_id[[1]], active$source_bundle_id[[1]]) ||
       !last_attempt$status[[1]] %in% c("completed", "completed_with_warnings") ||
+      !isTRUE(last_attempt$finished[[1]]) || !identical(last_attempt$error_count[[1]], 0L) ||
       !identical(last_attempt$build_id[[1]], build_id)) stop(
-    "The candidate's last ingestion attempt for its source bundle did not finish without ",
-    "errors under ", build_id, " (", if (nrow(last_attempt)) paste0(
-      last_attempt$attempt_id[[1]], ": ", last_attempt$status[[1]]
+    "The candidate's last ingestion attempt is not ", attempt_id, " on ",
+    active$source_bundle_id[[1]], " closed without errors under ", build_id, " (",
+    if (nrow(last_attempt)) paste0(
+      last_attempt$attempt_id[[1]], " on ", last_attempt$release_id[[1]], ": ",
+      last_attempt$status[[1]]
     ) else "no attempt recorded", "), so it must not be promoted. Production is untouched.",
     call. = FALSE
   )

@@ -55,6 +55,7 @@ accepting_pipeline <- function(build_id = "build:next", before_return = NULL) {
     list(
       release_id = "release:x", database = db_path, build_id = build_id,
       data_release_id = build_id, decision = "accepted", status = "completed",
+      attempt_id = "attempt:test",
       schema_version = 37L, warning_count = 0L, error_count = 0L
     )
   }

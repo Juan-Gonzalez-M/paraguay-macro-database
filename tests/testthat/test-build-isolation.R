@@ -102,7 +102,7 @@ mutating_pipeline <- function(decision, new_value = 999) {
     )
     list(
       release_id = "release:bundle-x", database = db_path, build_id = build_id,
-      data_release_id = build_id, decision = decision,
+      data_release_id = build_id, decision = decision, attempt_id = "attempt:test",
       status = if (identical(decision, "blocked")) "release_blocked" else "completed"
     )
   }
@@ -488,11 +488,52 @@ testthat::test_that("an inherited acceptance after a failed rebuild cannot be pr
   DBI::dbDisconnect(con, shutdown = TRUE)
   sha <- digest::digest(file = candidate, algo = "sha256")
   testthat::expect_error(publish_candidate_atomically(
-    root, candidate, production, before, list(build_id = published$build_id, expected_sha256 = sha)
+    root, candidate, production, before,
+    list(build_id = published$build_id, attempt_id = "attempt:accepted", expected_sha256 = sha)
   ), "last ingestion attempt")
   testthat::expect_error(publish_candidate_atomically(
-    root, candidate, production, before, list(build_id = NULL, expected_sha256 = sha)
+    root, candidate, production, before,
+    list(build_id = NULL, attempt_id = "attempt:accepted", expected_sha256 = sha)
   ), "needs the run's own build ID")
+  testthat::expect_identical(digest::digest(file = production, algo = "sha256"), before)
+  testthat::expect_equal(published_value(production), 1)
+})
+
+# BW-2. A failed attempt on another bundle commits its per-source writes to the
+# same copy and dies, leaving the pointer on the earlier accepted build. Checking
+# only the last attempt of the pointer's own bundle let that copy through; the
+# copy's last attempt over every bundle must be the run's own, closed clean.
+testthat::test_that("a copy altered by a failed attempt on another bundle cannot be promoted", {
+  root <- isolation_root()
+  production <- file.path(root, "database", "paraguay_macro_pilot.duckdb")
+  published <- published_fixture_database(production, value = 1)
+  before <- digest::digest(file = production, algo = "sha256")
+  candidate <- promotion_candidate(root, production)
+  con <- DBI::dbConnect(duckdb::duckdb(), candidate)
+  DBI::dbExecute(con, "DELETE FROM audit.ingestion_run_attempts")
+  DBI::dbWriteTable(con, DBI::Id(schema = "audit", table = "ingestion_run_attempts"), tibble::tibble(
+    attempt_id = c("attempt:accepted", "attempt:other-bundle"),
+    release_id = c(published$release_id, "release:bundle-y"),
+    started_at = Sys.time() - c(3600, 60), finished_at = Sys.time() - c(3500, 30),
+    status = c("completed", "failed"), source_count = 1L, error_count = c(0L, 1L),
+    warning_count = 0L, build_id = c(published$build_id, NA_character_)
+  ), append = TRUE)
+  # What the failed attempt committed before it died.
+  DBI::dbExecute(con, "UPDATE canonical.fact_series_events SET value = 999")
+  DBI::dbDisconnect(con, shutdown = TRUE)
+  sha <- digest::digest(file = candidate, algo = "sha256")
+  testthat::expect_error(publish_candidate_atomically(
+    root, candidate, production, before,
+    list(build_id = published$build_id, attempt_id = "attempt:accepted", expected_sha256 = sha)
+  ), "must not be promoted")
+  # Nor can the attempt be left out, or named after a different one.
+  testthat::expect_error(publish_candidate_atomically(
+    root, candidate, production, before, list(build_id = published$build_id, expected_sha256 = sha)
+  ), "must not be promoted")
+  testthat::expect_error(publish_candidate_atomically(
+    root, candidate, production, before,
+    list(build_id = published$build_id, attempt_id = "attempt:other-bundle", expected_sha256 = sha)
+  ), "must not be promoted")
   testthat::expect_identical(digest::digest(file = production, algo = "sha256"), before)
   testthat::expect_equal(published_value(production), 1)
 })
