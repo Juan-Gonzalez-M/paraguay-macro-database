@@ -79,8 +79,10 @@ file -- migrated in place by the normal path), and the writer checks before it t
 `dim_series`. Nothing is completed in place; the remedy is a rebuild from `input_archive/` with
 `rebuild_from_archive.R`, which writes every vintage with the current writer. A legacy vintage that
 is first by `first_ingested_at` but was written by a retry after a later-registered vintage, and has
-no snapshot, still passes unless one of its revisions names that vintage as its predecessor; when it
-changed no value there is no such revision, and no other stored evidence distinguishes it.
+no snapshot or write record, is refused if any of its own revisions names another vintage as its
+predecessor: that proves it was not first, and which vintages it had to restate cannot then be
+established from the registration order. When it changed no value there is no such revision; it
+still passes, and no other stored evidence distinguishes it. That is a known gap, not a guarantee.
 Conversely, a retry registered before a complete vintage but written after it can add a period that
 vintage never saw, and the guard then refuses the complete vintage; the same rebuild is the remedy.
 

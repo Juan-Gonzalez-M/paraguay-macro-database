@@ -234,6 +234,25 @@ assert_vintage_statement_complete <- function(con, item) {
     "it is not registered in source_files, so its ingestion order is unknown, and it was not ",
     "written as a whole statement."
   ))
+  # A legacy vintage passes below only as the first of its source, by its
+  # registration. Its own revisions prove that it had a predecessor, whatever
+  # was registered when -- a retry registered first and written after later
+  # vintages -- and then the vintages it had to restate cannot be established
+  # from the registration order. So any revision of it naming another vintage
+  # stops the check (BZ-2).
+  if (database_object_exists(con, "series_revisions")) {
+    predecessors <- DBI::dbGetQuery(con, paste0(
+      "SELECT count(DISTINCT previous_vintage_id) AS n, min(previous_vintage_id) AS example FROM ",
+      project_qualified_name("series_revisions"), " WHERE new_vintage_id = ", vintage,
+      " AND previous_vintage_id IS NOT NULL AND previous_vintage_id <> ", vintage
+    ))
+    if (predecessors$n[[1]]) vintage_statement_refusal(item, paste0(
+      "its own revisions name ", predecessors$n[[1]], " predecessor vintage(s) (e.g. ",
+      predecessors$example[[1]], "), so it was not the first vintage of its source whatever its ",
+      "registration; it has no snapshot to check it against, and it was not written as a whole ",
+      "statement."
+    ))
+  }
   if (!peers$n[[1]]) return(invisible(TRUE))
   if (peers$earlier[[1]]) vintage_statement_refusal(item, paste0(
     "it is not the first vintage of its source by a strict ingestion order (", peers$earlier[[1]],

@@ -610,3 +610,28 @@ testthat::test_that("BX-3: a publication-date tie between a value and a tombston
     assert_vintage_statement_complete(con, sparse_item("test:v2")), "latest state undecided"
   )
 })
+
+# BZ-2. v1 was registered first but written, by the legacy writer, after v2 and
+# v3. Its January revision names v3 as predecessor; February, restated
+# unchanged, lives only in v2. The retirement check took in v3 through the
+# revision and left v2 out by its registration, and v1 passed as the first
+# vintage of its source. A revision proves a predecessor, so a legacy vintage
+# with one cannot pass as the first: without a write record or a snapshot it
+# fails closed.
+testthat::test_that("BZ-2: a revision contradicting a legacy vintage's first place stops the check", {
+  con <- sparse_fixture()
+  register_vintage(con, "test:v1", "2026-03-15", "2026-03-16 10:00:00")
+  register_vintage(con, "test:v2", "2026-04-15", "2026-04-16 10:00:00")
+  register_vintage(con, "test:v3", "2026-05-15", "2026-05-16 10:00:00")
+  legacy_events(con, "test:v2", c("2026-01-31", "2026-02-28"), c(42, 43), "2026-04-15")
+  legacy_events(con, "test:v3", "2026-01-31", 44, "2026-05-15")
+  legacy_events(con, "test:v1", "2026-01-31", 45, "2026-03-15")
+  DBI::dbWriteTable(con, "series_revisions", tibble::tibble(
+    revision_id = "rev", series_id = "test:series", period = as.Date("2026-01-31"),
+    previous_value = 44, new_value = 45, previous_vintage_id = "test:v3",
+    new_vintage_id = "test:v1", publication_date = as.Date("2026-03-15"), absolute_revision = 1
+  ), append = TRUE)
+  testthat::expect_error(
+    assert_vintage_statement_complete(con, sparse_item("test:v1")), "revision"
+  )
+})
