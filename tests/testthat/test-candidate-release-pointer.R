@@ -53,6 +53,9 @@ pointer_fixture <- function(env = parent.frame(), reviewed = TRUE,
   stage_release(con, "release:published", 1L)
   publish_test_release(con, "release:published", "accepted")
   stage_release(con, "release:candidate", 1L)
+  # CA-1. The window opens only on a file that carries this run's open
+  # ingestion attempt, as run_manifest_pipeline() leaves it before validation.
+  open_ingestion_attempt(con, "attempt:fixture-candidate", "release:candidate", Sys.time(), 1L)
 
   DBI::dbWriteTable(con, "dim_series", tibble::tibble(
     series_id = "fixture:series", source_id = "fixture",

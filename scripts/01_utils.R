@@ -728,6 +728,48 @@ candidate_window_open <- function(con, release_id) {
   }, logical(1)))
 }
 
+# The guard by content. The path guards above recognise the published file by
+# name, place and file identity, and each round of review has found another
+# path, link or root that reaches it unrecognised. What actually distinguishes
+# this run's candidate copy is in the file: run_manifest_pipeline() opens its
+# ingestion attempt there before anything is validated and closes it only after
+# the decision. A published file never carries an open attempt, because
+# production changes only by swapping in a copy whose attempts are all closed
+# (assert_candidate_promotable()). So before writing anything provisional the
+# window demands, from the file its connection holds: exactly one open attempt
+# (status 'running', no end), on the release being validated, with no decision
+# row of its own yet. Without that evidence it refuses, whatever the path.
+#
+# Fail-closed states: a file with no attempt table (a legacy database), or with
+# none open, or with two. A legacy production left with an open attempt by a
+# pre-isolation in-place run that was killed outright would still carry the
+# evidence; there only the path guards stand.
+assert_window_holds_own_candidate <- function(con, release_id) {
+  refuse <- function(why) stop(
+    "The provisional validation window found no evidence that it is this run's candidate copy (",
+    connection_database_path(con), "): ", why, ". A published database never carries an open ",
+    "ingestion attempt; nothing was written.", call. = FALSE
+  )
+  if (!database_object_exists(con, "ingestion_run_attempts")) refuse("it has no ingestion attempt table")
+  open <- DBI::dbGetQuery(con, paste(
+    "SELECT attempt_id, release_id FROM", project_qualified_name("ingestion_run_attempts"),
+    "WHERE status = 'running' AND finished_at IS NULL"
+  ))
+  if (nrow(open) != 1L) refuse(paste0(
+    "it carries ", nrow(open), " open ingestion attempts, not exactly one"
+  ))
+  if (!identical(open$release_id[[1]], release_id)) refuse(paste0(
+    "its open attempt is for ", open$release_id[[1]], ", not ", release_id
+  ))
+  decided <- DBI::dbGetQuery(con, paste(
+    "SELECT count(*) AS n FROM", project_qualified_name("data_releases"),
+    "WHERE attempt_id =", sql_string(open$attempt_id[[1]]), "AND NOT (status = 'provisional' AND",
+    "decided_by =", sql_string(PROVISIONAL_POINTER_MARK), ")"
+  ))$n[[1]]
+  if (decided) refuse("its open attempt already has a decision")
+  invisible(open$attempt_id[[1]])
+}
+
 with_candidate_release_pointer <- function(con, release_id, code, root = NULL) {
   if (is.null(release_id) || length(release_id) != 1L || is.na(release_id) ||
       !database_object_exists(con, "active_data_release") ||
@@ -741,6 +783,8 @@ with_candidate_release_pointer <- function(con, release_id, code, root = NULL) {
     connection_database_path(con), "). It runs only on a candidate copy; nothing was written.",
     call. = FALSE
   )
+  # The guard that protects; the path guards above are the secondary defence.
+  assert_window_holds_own_candidate(con, release_id)
   pointer <- project_qualified_name("active_data_release")
   decisions <- project_qualified_name("data_releases")
   # The window has no transaction of its own and must not sit inside a

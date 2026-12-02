@@ -465,6 +465,13 @@ testthat::test_that("a direct DBI commit during validation cannot affect product
   candidate <- promotion_candidate(root, production)
   crashed <- file.path(root, "database", "candidates", "crashed_mid_validation.duckdb")
   con <- DBI::dbConnect(duckdb::duckdb(), candidate)
+  # CA-1. The run's open attempt, as run_manifest_pipeline() leaves it before
+  # validation; the window opens only on a file that carries it.
+  DBI::dbWriteTable(con, DBI::Id(schema = "audit", table = "ingestion_run_attempts"), tibble::tibble(
+    attempt_id = "attempt:mid-validation", release_id = published$release_id, started_at = Sys.time(),
+    finished_at = as.POSIXct(NA), status = "running", source_count = 1L, error_count = NA_integer_,
+    warning_count = NA_integer_, build_id = NA_character_
+  ), append = TRUE)
   pointer_before <- DBI::dbGetQuery(con, "SELECT * FROM audit.active_data_release")
   testthat::expect_error(with_candidate_release_pointer(con, published$release_id, {
     # Code inside the window closes a transaction behind the project's back,
@@ -808,6 +815,75 @@ testthat::test_that("the guards refuse a registry or production path that is a s
     "requires the project root"
   )
   testthat::expect_identical(digest::digest(file = real, algo = "sha256"), before)
+})
+
+# CA-1. Path identity is a guard the layout can always outwit: a root with a
+# valid registry and no production of its own can hold, inside its database/
+# directory, a hard link to the file another root publishes, under a name the
+# layout test does not know. The window now also demands positive evidence read
+# from the file it holds that it is this run's candidate copy: exactly one open
+# ingestion attempt, on the release being validated, with no decision of its
+# own. A published file never carries an open attempt, so the window refuses it
+# whatever path or link reaches it.
+testthat::test_that("the provisional window refuses a hard link to another root's publication by content", {
+  root <- isolation_root()
+  production <- file.path(root, "database", "paraguay_macro_pilot.duckdb")
+  store <- file.path(root, "store")
+  dir.create(store)
+  real <- file.path(store, "real_publication.duckdb")
+  published <- published_fixture_database(real, value = 1)
+  testthat::skip_if_not(file.symlink(real, production))
+  before <- digest::digest(file = real, algo = "sha256")
+  bare <- withr::local_tempdir()
+  ensure_dirs(bare)
+  dir.create(file.path(bare, "config"))
+  file.copy(file.path(project_test_root, "config", "source_registry.csv"), file.path(bare, "config"))
+  hard <- file.path(bare, "database", "work_copy.duckdb")
+  testthat::skip_if_not(file.link(real, hard))
+  con <- DBI::dbConnect(duckdb::duckdb(), hard)
+  pointer_before <- DBI::dbGetQuery(con, "SELECT * FROM audit.active_data_release")
+  decisions_before <- DBI::dbGetQuery(con, "SELECT * FROM audit.data_releases ORDER BY data_release_id")
+  ran <- FALSE
+  testthat::expect_error(
+    with_candidate_release_pointer(con, published$release_id, ran <- TRUE, root = bare),
+    "no evidence that it is this run's candidate copy"
+  )
+  testthat::expect_false(ran)
+  testthat::expect_identical(DBI::dbGetQuery(con, "SELECT * FROM audit.active_data_release"), pointer_before)
+  testthat::expect_identical(
+    DBI::dbGetQuery(con, "SELECT * FROM audit.data_releases ORDER BY data_release_id"), decisions_before
+  )
+  DBI::dbDisconnect(con, shutdown = TRUE)
+  testthat::expect_identical(digest::digest(file = real, algo = "sha256"), before)
+})
+
+# The normal flow: run_manifest_pipeline() opens its attempt in the candidate
+# copy before validation, and the window accepts that copy and restores it.
+testthat::test_that("the provisional window accepts this run's candidate copy and restores it", {
+  root <- isolation_root()
+  production <- file.path(root, "database", "paraguay_macro_pilot.duckdb")
+  published <- published_fixture_database(production, value = 1)
+  before <- digest::digest(file = production, algo = "sha256")
+  candidate <- promotion_candidate(root, production)
+  con <- connect_project_database(candidate)
+  open_ingestion_attempt(con, "attempt:this-run", published$release_id, Sys.time(), 1L)
+  pointer_before <- DBI::dbGetQuery(con, "SELECT * FROM audit.active_data_release")
+  inside <- with_candidate_release_pointer(con, published$release_id, DBI::dbGetQuery(con, paste(
+    "SELECT promoted_by FROM audit.active_data_release"
+  ))$promoted_by, root = root)
+  testthat::expect_identical(inside, PROVISIONAL_POINTER_MARK)
+  testthat::expect_identical(DBI::dbGetQuery(con, "SELECT * FROM audit.active_data_release"), pointer_before)
+  # Once the attempt has a decision of its own it is no longer mid-validation.
+  DBI::dbExecute(con, paste(
+    "UPDATE audit.ingestion_run_attempts SET status = 'completed', finished_at = current_timestamp",
+    "WHERE attempt_id = 'attempt:this-run'"
+  ))
+  testthat::expect_error(
+    with_candidate_release_pointer(con, published$release_id, NULL, root = root),
+    "no evidence that it is this run's candidate copy"
+  )
+  DBI::dbDisconnect(con, shutdown = TRUE)
+  testthat::expect_identical(digest::digest(file = production, algo = "sha256"), before)
 })
 
 # BX-2. "Last attempt" rests on timestamps, and there is no persistent attempt
