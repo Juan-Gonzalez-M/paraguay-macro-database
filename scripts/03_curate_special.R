@@ -136,6 +136,38 @@ assert_vintage_statement_complete <- function(con, item) {
       " series that its own snapshot records (e.g. ", gaps$example[[1]], ")."
     ))
   }
+  # A snapshot or a write record shows what the vintage published, not that it
+  # recorded what it withdrew. So the retirements are reconciled first, as the
+  # writer makes them: every series-period still live in the latest state of the
+  # vintages before it needs an event in this vintage -- a value or a tombstone.
+  # "Before" is an earlier first_ingested_at, an unknown or tied one (fail
+  # closed), or a vintage this one's own revisions name as their predecessor,
+  # which proves the order whatever was registered when.
+  revised_from <- if (database_object_exists(con, "series_revisions")) paste0(
+    " OR f.vintage_id IN (SELECT previous_vintage_id FROM ",
+    project_qualified_name("series_revisions"), " WHERE new_vintage_id = ", vintage, ")"
+  ) else ""
+  retired <- DBI::dbGetQuery(con, paste0(
+    "WITH v AS (SELECT vintage_id, first_ingested_at FROM ", sources, " WHERE vintage_id = ", vintage, "),",
+    " prior AS (SELECT e.series_id, e.period, e.is_deleted, row_number() OVER (",
+    "   PARTITION BY e.series_id, e.period",
+    "   ORDER BY e.publication_date DESC NULLS LAST, e.vintage_id DESC) AS rn",
+    "  FROM ", events, " e JOIN ", sources, " f USING (vintage_id)",
+    "  JOIN ", project_qualified_name("dim_series"), " d ON d.series_id = e.series_id",
+    "  LEFT JOIN v ON TRUE",
+    "  WHERE d.source_id = ", sql_string(item$source_id), " AND e.vintage_id <> ", vintage,
+    "  AND (coalesce(f.first_ingested_at <= v.first_ingested_at, TRUE)", revised_from, "))",
+    " SELECT count(*) AS n, count(DISTINCT series_id) AS series,",
+    " min(series_id || ' ' || CAST(period AS VARCHAR)) AS example",
+    " FROM prior p WHERE p.rn = 1 AND NOT p.is_deleted AND NOT EXISTS (",
+    "  SELECT 1 FROM ", events, " x WHERE x.vintage_id = ", vintage,
+    "  AND x.series_id = p.series_id AND x.period = p.period)"
+  ))
+  if (retired$n[[1]]) vintage_statement_refusal(item, paste0(
+    "it has neither a value nor a tombstone for ", retired$n[[1]], " series-period(s) across ",
+    retired$series[[1]], " series that the vintages before it still publish (e.g. ",
+    retired$example[[1]], "), so a withdrawal is unrecorded."
+  ))
   if (database_object_exists(con, "vintage_statement_writes") && DBI::dbGetQuery(con, paste0(
     "SELECT count(*) AS n FROM ", project_qualified_name("vintage_statement_writes"),
     " WHERE vintage_id = ", vintage

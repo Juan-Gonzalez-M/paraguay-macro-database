@@ -112,6 +112,58 @@ record_snapshot <- function(con, vintage_id, periods, values) {
   ), append = TRUE)
 }
 
+# BW-4. A snapshot shows what a vintage published, not that it recorded what it
+# withdrew: v1 published January and February, v2's snapshot and events hold
+# February alone, and January has no tombstone in v2. Reusing v2 would keep
+# January live from v1 although v2 withdrew it, so the guard fails closed.
+testthat::test_that("BW-4: a snapshot does not stand in for an unrecorded withdrawal", {
+  con <- sparse_fixture()
+  seed_first_vintage(con)
+  register_vintage(con, "test:v2", "2026-04-15", "2026-04-16 10:00:00")
+  DBI::dbWriteTable(con, "fact_series_events", attach_surrogate_keys(con, tibble::tibble(
+    series_id = "test:series", period = as.Date("2026-02-28"), value = 44,
+    vintage_id = "test:v2", publication_date = as.Date("2026-04-15"),
+    value_hash = "legacy", is_deleted = FALSE, source_file = "test:v2.xlsx"
+  )), append = TRUE)
+  record_snapshot(con, "test:v2", "2026-02-28", 44)
+  testthat::expect_error(
+    assert_vintage_statement_complete(con, sparse_item("test:v2")), "tombstone"
+  )
+  # With the withdrawal recorded, the same vintage passes.
+  DBI::dbWriteTable(con, "fact_series_events", attach_surrogate_keys(con, tibble::tibble(
+    series_id = "test:series", period = as.Date("2026-01-31"), value = NA_real_,
+    vintage_id = "test:v2", publication_date = as.Date("2026-04-15"),
+    value_hash = "deleted", is_deleted = TRUE, source_file = "test:v2.xlsx"
+  )), append = TRUE)
+  testthat::expect_true(assert_vintage_statement_complete(con, sparse_item("test:v2")))
+})
+
+# BW-4. A revision that names a predecessor proves the order even when the
+# predecessor was registered later; the withdrawal is then reconciled against it.
+testthat::test_that("BW-4: a revision's predecessor counts as before, whatever its registration", {
+  con <- sparse_fixture()
+  seed_first_vintage(con)
+  # v2 registered before v1, but its revision says it was written after v1.
+  register_vintage(con, "test:v2", "2026-04-15", "2026-03-01 10:00:00")
+  DBI::dbWriteTable(con, "fact_series_events", attach_surrogate_keys(con, tibble::tibble(
+    series_id = "test:series", period = as.Date("2026-02-28"), value = 44,
+    vintage_id = "test:v2", publication_date = as.Date("2026-04-15"),
+    value_hash = "legacy", is_deleted = FALSE, source_file = "test:v2.xlsx"
+  )), append = TRUE)
+  DBI::dbWriteTable(con, "series_revisions", tibble::tibble(
+    revision_id = "rev", series_id = "test:series", period = as.Date("2026-02-28"),
+    previous_value = 43, new_value = 44, previous_vintage_id = "test:v1",
+    new_vintage_id = "test:v2", publication_date = as.Date("2026-04-15"), absolute_revision = 1
+  ), append = TRUE)
+  DBI::dbExecute(con, paste(
+    "INSERT INTO audit.vintage_statement_writes SELECT 'test:v2', statement_contract, written_at",
+    "FROM audit.vintage_statement_writes WHERE vintage_id = 'test:v1'"
+  ))
+  testthat::expect_error(
+    assert_vintage_statement_complete(con, sparse_item("test:v2")), "tombstone"
+  )
+})
+
 testthat::test_that("BK-3: a retried legacy vintage registered before its predecessor is caught", {
   con <- sparse_fixture()
   seed_first_vintage(con)
