@@ -810,7 +810,8 @@ assert_candidate_promotable <- function(candidate, build_id, attempt_id) {
   con <- DBI::dbConnect(duckdb::duckdb(), candidate, read_only = TRUE)
   on.exit(DBI::dbDisconnect(con, shutdown = TRUE), add = TRUE)
   active <- DBI::dbGetQuery(con, paste(
-    "SELECT a.data_release_id, a.source_bundle_id, a.promoted_by, d.status",
+    "SELECT a.data_release_id, a.source_bundle_id, a.promoted_by, d.status,",
+    "d.source_bundle_id AS decision_bundle_id",
     "FROM audit.active_data_release a LEFT JOIN audit.data_releases d USING (data_release_id)"
   ))
   provisional <- DBI::dbGetQuery(con, paste(
@@ -826,17 +827,51 @@ assert_candidate_promotable <- function(candidate, build_id, attempt_id) {
     "The candidate's active release is not ", build_id, " under an accepted decision, ",
     "so it must not be promoted. Production is untouched.", call. = FALSE
   )
-  # An attempt without a start time sorts first, so it can never hide behind
-  # the run's own.
-  last_attempt <- DBI::dbGetQuery(con, paste(
-    "SELECT attempt_id, release_id, status, build_id, finished_at IS NOT NULL AS finished,",
-    "error_count FROM audit.ingestion_run_attempts",
-    "ORDER BY started_at DESC NULLS FIRST, attempt_id DESC LIMIT 1"
+  # The decision, the pointer and the attempt must name one bundle.
+  if (!identical(active$decision_bundle_id[[1]], active$source_bundle_id[[1]])) stop(
+    "The candidate's accepted decision ", build_id, " is for bundle ",
+    active$decision_bundle_id[[1]], " but its active pointer names ",
+    active$source_bundle_id[[1]], ", so it must not be promoted. Production is untouched.",
+    call. = FALSE
+  )
+  # "Last" rests on timestamps: there is no persistent attempt sequence. So an
+  # order they cannot establish is refused, never broken by a tie rule: every
+  # other attempt must have started strictly before the run's own and finished,
+  # and finished no later than the run's own started. A missing start or end, a
+  # tie, an overlap, or an end before its start (a clock that went back) stops.
+  attempts <- DBI::dbGetQuery(con, paste(
+    "SELECT attempt_id, release_id, status, build_id, error_count,",
+    "started_at, finished_at FROM audit.ingestion_run_attempts"
   ))
-  if (nrow(last_attempt) != 1L || !identical(last_attempt$attempt_id[[1]], attempt_id) ||
-      !identical(last_attempt$release_id[[1]], active$source_bundle_id[[1]]) ||
+  own <- attempts[attempts$attempt_id %in% attempt_id, , drop = FALSE]
+  others <- attempts[!attempts$attempt_id %in% attempt_id, , drop = FALSE]
+  later <- nrow(own) == 1L && !anyNA(attempts$started_at) &&
+    any(others$started_at > own$started_at[1])
+  if (later) {
+    newest <- others[order(others$started_at, decreasing = TRUE), , drop = FALSE][1, ]
+    stop(
+      "The candidate's last ingestion attempt is not ", attempt_id, ": ", newest$attempt_id,
+      " on ", newest$release_id, " (", newest$status, ") started after it, so it must not be ",
+      "promoted. Production is untouched.", call. = FALSE
+    )
+  }
+  ambiguous <- nrow(own) != 1L || anyNA(attempts$started_at) ||
+    is.na(own$finished_at[1]) || isTRUE(own$finished_at[1] < own$started_at[1]) ||
+    (nrow(others) > 0L && (
+      anyNA(others$finished_at) || any(others$started_at >= own$started_at[1]) ||
+      any(others$finished_at > own$started_at[1]) || any(others$finished_at < others$started_at)
+    ))
+  if (ambiguous) stop(
+    "The order of the candidate's ingestion attempts cannot be established for ", attempt_id,
+    " (it is missing, or an attempt has no start or end time, ties with it, overlaps it, ",
+    "or ends before it starts), so it cannot be shown to be the last one to write the copy ",
+    "and must not be promoted. Production is untouched. If the copy is legitimate, discard ",
+    "it and rebuild it from the published database in a fresh run.", call. = FALSE
+  )
+  last_attempt <- own
+  if (!identical(last_attempt$release_id[[1]], active$source_bundle_id[[1]]) ||
       !last_attempt$status[[1]] %in% c("completed", "completed_with_warnings") ||
-      !isTRUE(last_attempt$finished[[1]]) || !identical(last_attempt$error_count[[1]], 0L) ||
+      !identical(last_attempt$error_count[[1]], 0L) ||
       !identical(last_attempt$build_id[[1]], build_id)) stop(
     "The candidate's last ingestion attempt is not ", attempt_id, " on ",
     active$source_bundle_id[[1]], " closed without errors under ", build_id, " (",

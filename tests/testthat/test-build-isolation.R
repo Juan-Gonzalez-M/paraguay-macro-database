@@ -668,3 +668,71 @@ testthat::test_that("the provisional window cannot be opened without the project
   DBI::dbDisconnect(con, shutdown = TRUE)
   testthat::expect_identical(digest::digest(file = real, algo = "sha256"), before)
 })
+
+# BX-2. "Last attempt" rests on timestamps, and there is no persistent attempt
+# sequence. A tie used to be broken by the hash-derived attempt ID, and a failed
+# attempt whose clock went back sorted before the run's own; the decision's own
+# bundle was not compared with the pointer's. Each now refuses.
+testthat::test_that("an attempt order the timestamps cannot establish is refused", {
+  root <- isolation_root()
+  production <- file.path(root, "database", "paraguay_macro_pilot.duckdb")
+  published <- published_fixture_database(production, value = 1)
+  before <- digest::digest(file = production, algo = "sha256")
+  t0 <- as.POSIXct("2026-11-01 10:00:00", tz = "UTC")
+  promote_with <- function(other_started, other_finished, label) {
+    candidate <- file.path(root, "database", "candidates", paste0(label, ".duckdb"))
+    file.copy(production, candidate, overwrite = TRUE)
+    con <- DBI::dbConnect(duckdb::duckdb(), candidate)
+    DBI::dbExecute(con, "DELETE FROM audit.ingestion_run_attempts")
+    DBI::dbWriteTable(con, DBI::Id(schema = "audit", table = "ingestion_run_attempts"), tibble::tibble(
+      attempt_id = c("attempt:zzz-accepted", "attempt:aaa-failed"),
+      release_id = c(published$release_id, "release:bundle-y"),
+      started_at = c(t0, other_started), finished_at = c(t0 + 60, other_finished),
+      status = c("completed", "failed"), source_count = 1L, error_count = c(0L, 1L),
+      warning_count = 0L, build_id = c(published$build_id, NA_character_)
+    ), append = TRUE)
+    DBI::dbDisconnect(con, shutdown = TRUE)
+    publish_candidate_atomically(
+      root, candidate, production, before,
+      list(build_id = published$build_id, attempt_id = "attempt:zzz-accepted",
+           expected_sha256 = digest::digest(file = candidate, algo = "sha256"))
+    )
+  }
+  # A tie: the failed attempt may have written last.
+  testthat::expect_error(promote_with(t0, t0 + 120, "tie"), "cannot be established")
+  # A clock that went back: the failed attempt "started" earlier but ended
+  # after the run's own started, or ended before it started.
+  testthat::expect_error(promote_with(t0 - 60, t0 + 30, "overlap"), "cannot be established")
+  testthat::expect_error(promote_with(t0 - 60, t0 - 120, "backwards"), "cannot be established")
+  # An attempt that never closed.
+  testthat::expect_error(promote_with(t0 - 600, as.POSIXct(NA), "unclosed"), "cannot be established")
+  # An attempt with no start time.
+  testthat::expect_error(promote_with(as.POSIXct(NA), t0 - 600, "unstarted"), "cannot be established")
+  testthat::expect_identical(digest::digest(file = production, algo = "sha256"), before)
+  testthat::expect_equal(published_value(production), 1)
+})
+
+testthat::test_that("the decision, the pointer and the attempt must name one bundle", {
+  root <- isolation_root()
+  production <- file.path(root, "database", "paraguay_macro_pilot.duckdb")
+  published <- published_fixture_database(production, value = 1)
+  before <- digest::digest(file = production, algo = "sha256")
+  candidate <- promotion_candidate(root, production)
+  con <- DBI::dbConnect(duckdb::duckdb(), candidate)
+  # The pointer is moved to another bundle while the accepted decision still
+  # names bundle-x, and the run's attempt is on the pointer's bundle.
+  DBI::dbExecute(con, "UPDATE audit.active_data_release SET source_bundle_id = 'release:bundle-y'")
+  DBI::dbExecute(con, "DELETE FROM audit.ingestion_run_attempts")
+  DBI::dbWriteTable(con, DBI::Id(schema = "audit", table = "ingestion_run_attempts"), tibble::tibble(
+    attempt_id = "attempt:run", release_id = "release:bundle-y", started_at = Sys.time() - 60,
+    finished_at = Sys.time(), status = "completed", source_count = 1L, error_count = 0L,
+    warning_count = 0L, build_id = published$build_id
+  ), append = TRUE)
+  DBI::dbDisconnect(con, shutdown = TRUE)
+  testthat::expect_error(publish_candidate_atomically(
+    root, candidate, production, before,
+    list(build_id = published$build_id, attempt_id = "attempt:run",
+         expected_sha256 = digest::digest(file = candidate, algo = "sha256"))
+  ), "is for bundle release:bundle-x but its active pointer names release:bundle-y")
+  testthat::expect_identical(digest::digest(file = production, algo = "sha256"), before)
+})
