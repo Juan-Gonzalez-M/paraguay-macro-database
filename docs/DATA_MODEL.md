@@ -58,13 +58,16 @@ current views only when a later vintage of the same source replaces them, and th
 as its whole statement, in the same transaction as the events; vintages stored before it existed
 have no row. A stored vintage that would be reused (by the pipeline or by the writer) must show
 positive evidence that it is complete (`assert_vintage_statement_complete()`): a live event for
-every series-period its own snapshot records, where it has one; an event (a value or a tombstone)
-for every series-period still live in the latest state of the vintages before it, so a withdrawal
-is never left unrecorded behind a snapshot ("before" being an earlier, unknown or tied
-`first_ingested_at`, or a vintage its own revisions name as their predecessor); and then either a
-`vintage_statement_writes` row, a snapshot, or being the first vintage with events for its source by
-a known, strict `first_ingested_at`. An unknown or tied order, or a vintage after the first with
-neither a row nor a snapshot, fails closed: the guard does not reconstruct from events what a
+every series-period its own snapshot records, where it has one; a known, strict ingestion order
+against every other vintage with events for its source (a peer with no `source_files` row, no
+`first_ingested_at` or the same one, or the vintage itself without one, stops the check whatever
+else it has); an event (a value or a tombstone) for every series-period still live in the latest
+state of the vintages before it, so a withdrawal is never left unrecorded behind a snapshot
+("before" being a strictly earlier `first_ingested_at`, or a vintage its own revisions name as their
+predecessor; a latest state that a publication-date tie leaves undecided between a value and a
+tombstone also stops); and then either a `vintage_statement_writes` row, a snapshot, or being the
+first vintage with events for its source. A vintage after the first with neither a row nor a
+snapshot fails closed: the guard does not reconstruct from events what a
 legacy vintage should have held. The pipeline checks every vintage it would reuse before it stages
 the release or writes anything for the bundle, including a pending schema migration step (when one
 is pending, the migration and the check run first on a throwaway copy of the target, so a refusal
@@ -74,6 +77,8 @@ leaves the target unmigrated), and the writer checks before it touches
 is first by `first_ingested_at` but was written by a retry after a later-registered vintage, and has
 no snapshot, still passes unless one of its revisions names that vintage as its predecessor; when it
 changed no value there is no such revision, and no other stored evidence distinguishes it.
+Conversely, a retry registered before a complete vintage but written after it can add a period that
+vintage never saw, and the guard then refuses the complete vintage; the same rebuild is the remedy.
 
 `v_series_latest` selects the newest event of a published vintage, suppresses tombstones and returns
 **realized observations only**. `v_publisher_statement_latest` is the same with the publisher's

@@ -136,32 +136,84 @@ assert_vintage_statement_complete <- function(con, item) {
       " series that its own snapshot records (e.g. ", gaps$example[[1]], ")."
     ))
   }
+  # Every other vintage holding events for the source: through the series
+  # dimension (which also finds a vintage missing from source_files) and through
+  # source_files. A vintage with no events could not have been what the writer
+  # compared against, so it does not count. Its ingestion order relative to this
+  # vintage must be known and strict before anything else is judged: a peer with
+  # no source_files row, no first_ingested_at, or the same one -- or this vintage
+  # without one -- stops the check, because neither which vintage came first nor
+  # which withdrawals this one had to record can then be established. No tie rule
+  # and no ranking stands in for the missing order.
+  registered <- DBI::dbGetQuery(con, paste0(
+    "SELECT source_id, first_ingested_at FROM ", sources, " WHERE vintage_id = ", vintage
+  ))
+  source <- sql_string(if (nrow(registered)) dplyr::coalesce(
+    registered$source_id[[1]], item$source_id
+  ) else item$source_id)
+  peers <- DBI::dbGetQuery(con, paste0(
+    "WITH p AS (",
+    " SELECT DISTINCT e.vintage_id FROM ", events, " e JOIN ",
+    project_qualified_name("dim_series"), " d ON d.series_id = e.series_id",
+    " WHERE d.source_id = ", source, " AND e.vintage_id <> ", vintage,
+    " UNION SELECT f.vintage_id FROM ", sources, " f WHERE f.source_id = ", source,
+    " AND f.vintage_id <> ", vintage,
+    " AND EXISTS (SELECT 1 FROM ", events, " x WHERE x.vintage_id = f.vintage_id))",
+    " SELECT count(*) AS n,",
+    " count(*) FILTER (WHERE f.first_ingested_at IS NULL) AS unknown,",
+    " count(*) FILTER (WHERE f.first_ingested_at = v.first_ingested_at) AS tied,",
+    " count(*) FILTER (WHERE f.first_ingested_at < v.first_ingested_at) AS earlier",
+    " FROM p LEFT JOIN ", sources, " f USING (vintage_id)",
+    " LEFT JOIN (SELECT first_ingested_at FROM ", sources, " WHERE vintage_id = ", vintage, ") v ON TRUE"
+  ))
+  own_order_unknown <- !nrow(registered) || is.na(registered$first_ingested_at[[1]])
+  if (peers$n[[1]] && (own_order_unknown || peers$unknown[[1]] || peers$tied[[1]])) {
+    vintage_statement_refusal(item, paste0(
+      "its ingestion order relative to the ", peers$n[[1]], " other vintage(s) of its source is ",
+      "unknown or tied (", if (own_order_unknown) "it has no first_ingested_at or no source_files row" else paste0(
+        peers$unknown[[1]], " without a first_ingested_at or a source_files row, ",
+        peers$tied[[1]], " ingested at the same time"
+      ), "), so neither which vintage came first nor which withdrawals it had to record can be ",
+      "established."
+    ))
+  }
   # A snapshot or a write record shows what the vintage published, not that it
   # recorded what it withdrew. So the retirements are reconciled first, as the
   # writer makes them: every series-period still live in the latest state of the
   # vintages before it needs an event in this vintage -- a value or a tombstone.
-  # "Before" is an earlier first_ingested_at, an unknown or tied one (fail
-  # closed), or a vintage this one's own revisions name as their predecessor,
-  # which proves the order whatever was registered when.
+  # "Before" is a strictly earlier first_ingested_at (every peer's order is
+  # known and strict by now), or a vintage this one's own revisions name as
+  # their predecessor, which proves the order whatever was registered when. A
+  # latest state that a publication-date tie leaves undecided between a value
+  # and a tombstone, or that has no publication date, also stops.
   revised_from <- if (database_object_exists(con, "series_revisions")) paste0(
     " OR f.vintage_id IN (SELECT previous_vintage_id FROM ",
     project_qualified_name("series_revisions"), " WHERE new_vintage_id = ", vintage, ")"
   ) else ""
   retired <- DBI::dbGetQuery(con, paste0(
     "WITH v AS (SELECT vintage_id, first_ingested_at FROM ", sources, " WHERE vintage_id = ", vintage, "),",
-    " prior AS (SELECT e.series_id, e.period, e.is_deleted, row_number() OVER (",
-    "   PARTITION BY e.series_id, e.period",
-    "   ORDER BY e.publication_date DESC NULLS LAST, e.vintage_id DESC) AS rn",
-    "  FROM ", events, " e JOIN ", sources, " f USING (vintage_id)",
+    " prior AS (SELECT e.series_id, e.period, e.is_deleted, e.publication_date, rank() OVER (",
+    "   PARTITION BY e.series_id, e.period ORDER BY e.publication_date DESC NULLS FIRST) AS rk",
+    "  FROM ", events, " e LEFT JOIN ", sources, " f USING (vintage_id)",
     "  JOIN ", project_qualified_name("dim_series"), " d ON d.series_id = e.series_id",
     "  LEFT JOIN v ON TRUE",
-    "  WHERE d.source_id = ", sql_string(item$source_id), " AND e.vintage_id <> ", vintage,
-    "  AND (coalesce(f.first_ingested_at <= v.first_ingested_at, TRUE)", revised_from, "))",
-    " SELECT count(*) AS n, count(DISTINCT series_id) AS series,",
-    " min(series_id || ' ' || CAST(period AS VARCHAR)) AS example",
-    " FROM prior p WHERE p.rn = 1 AND NOT p.is_deleted AND NOT EXISTS (",
+    "  WHERE d.source_id = ", source, " AND e.vintage_id <> ", vintage,
+    "  AND (f.first_ingested_at < v.first_ingested_at", revised_from, ")),",
+    " latest AS (SELECT series_id, period, bool_and(NOT is_deleted) AS live,",
+    "  bool_or(NOT is_deleted) AND bool_or(is_deleted) OR bool_or(publication_date IS NULL) AS undecided",
+    "  FROM prior WHERE rk = 1 GROUP BY series_id, period)",
+    " SELECT count(*) FILTER (WHERE live) AS n,",
+    " count(DISTINCT series_id) FILTER (WHERE live) AS series,",
+    " min(series_id || ' ' || CAST(period AS VARCHAR)) FILTER (WHERE live) AS example,",
+    " count(*) FILTER (WHERE undecided) AS undecided",
+    " FROM latest p WHERE (live OR undecided) AND NOT EXISTS (",
     "  SELECT 1 FROM ", events, " x WHERE x.vintage_id = ", vintage,
     "  AND x.series_id = p.series_id AND x.period = p.period)"
+  ))
+  if (retired$undecided[[1]]) vintage_statement_refusal(item, paste0(
+    "for ", retired$undecided[[1]], " series-period(s) it has no event for, the vintages before ",
+    "it leave the latest state undecided (a value and a tombstone with the same publication date, ",
+    "or no publication date), so whether a withdrawal is unrecorded cannot be established."
   ))
   if (retired$n[[1]]) vintage_statement_refusal(item, paste0(
     "it has neither a value nor a tombstone for ", retired$n[[1]], " series-period(s) across ",
@@ -175,44 +227,15 @@ assert_vintage_statement_complete <- function(con, item) {
   if (!is.null(snapshot) && DBI::dbGetQuery(con, paste0(
     "SELECT count(*) AS n FROM (", snapshot, ")"
   ))$n[[1]]) return(invisible(TRUE))
-  registered <- DBI::dbGetQuery(con, paste0(
-    "SELECT source_id, first_ingested_at FROM ", sources, " WHERE vintage_id = ", vintage
-  ))
   if (!nrow(registered)) vintage_statement_refusal(item, paste0(
     "it is not registered in source_files, so its ingestion order is unknown, and it was not ",
     "written as a whole statement."
   ))
-  source <- sql_string(dplyr::coalesce(registered$source_id[[1]], item$source_id))
-  # Every other vintage holding events for the source: through source_files, and
-  # through the series dimension in case a vintage is missing from source_files.
-  # A vintage with no events could not have been what the legacy writer compared
-  # against, so it does not count.
-  peers <- DBI::dbGetQuery(con, paste0(
-    "WITH p AS (",
-    " SELECT DISTINCT e.vintage_id FROM ", events, " e JOIN ",
-    project_qualified_name("dim_series"), " d ON d.series_id = e.series_id",
-    " WHERE d.source_id = ", source, " AND e.vintage_id <> ", vintage,
-    " UNION SELECT f.vintage_id FROM ", sources, " f WHERE f.source_id = ", source,
-    " AND f.vintage_id <> ", vintage,
-    " AND EXISTS (SELECT 1 FROM ", events, " x WHERE x.vintage_id = f.vintage_id))",
-    " SELECT count(*) AS n,",
-    " count(*) FILTER (WHERE f.first_ingested_at IS NULL) AS unknown,",
-    " count(*) FILTER (WHERE f.first_ingested_at <= v.first_ingested_at) AS not_later",
-    " FROM p LEFT JOIN ", sources, " f USING (vintage_id),",
-    " (SELECT first_ingested_at FROM ", sources, " WHERE vintage_id = ", vintage, ") v"
-  ))
   if (!peers$n[[1]]) return(invisible(TRUE))
-  if (is.na(registered$first_ingested_at[[1]]) || peers$unknown[[1]]) vintage_statement_refusal(
-    item, paste0(
-      "its ingestion order relative to the ", peers$n[[1]], " other vintage(s) of its source is ",
-      "unknown (first_ingested_at is missing), so it cannot be shown to be the first; it has no ",
-      "snapshot to check it against, and it was not written as a whole statement."
-    )
-  )
-  if (peers$not_later[[1]]) vintage_statement_refusal(item, paste0(
-    "it is not the first vintage of its source by a strict ingestion order (", peers$not_later[[1]],
-    " other vintage(s) were ingested before it or at the same time); it has no snapshot to check ",
-    "it against, and it was not written as a whole statement."
+  if (peers$earlier[[1]]) vintage_statement_refusal(item, paste0(
+    "it is not the first vintage of its source by a strict ingestion order (", peers$earlier[[1]],
+    " other vintage(s) were ingested before it); it has no snapshot to check it against, and it ",
+    "was not written as a whole statement."
   ))
   invisible(TRUE)
 }

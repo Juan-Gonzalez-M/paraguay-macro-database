@@ -392,3 +392,63 @@ testthat::test_that("v52 records the vintage statement write table as a schema s
     DBI::dbGetQuery(con, "SELECT ingestion_status FROM source_files")$ingestion_status, "completed"
   )
 })
+
+# BX-3. The withdrawal check ranked the earlier vintages' events with an inner
+# join on source_files and counted an unknown or tied ingestion time as
+# "before". So a tombstone from a vintage of uncertain order could hide a period
+# v2 had to carry, and a vintage missing from source_files was skipped. Any
+# peer whose order relative to the vintage is unknown or tied now stops the
+# check, whatever else the vintage has.
+bx3_marked_v2 <- function(con) {
+  register_vintage(con, "test:v2", "2026-04-15", "2026-04-16 10:00:00")
+  legacy_events(con, "test:v2", "2026-01-31", 50, "2026-04-15")
+  DBI::dbExecute(con, paste(
+    "INSERT INTO audit.vintage_statement_writes VALUES",
+    "('test:v2', 'whole_statement_28fad59', current_timestamp)"
+  ))
+}
+
+testthat::test_that("BX-3: a tombstone of unknown or tied order cannot hide a withdrawal", {
+  for (ambiguous_time in list(NA, "2026-04-16 10:00:00")) {
+    con <- sparse_fixture()
+    seed_first_vintage(con)
+    # vx withdraws February at a later publication date; v2, marked as a whole
+    # statement, has no event for February at all.
+    register_vintage(con, "test:vx", "2026-05-15", ambiguous_time)
+    legacy_events(con, "test:vx", "2026-02-28", NA_real_, "2026-05-15", deleted = TRUE)
+    bx3_marked_v2(con)
+    testthat::expect_error(
+      assert_vintage_statement_complete(con, sparse_item("test:v2")), "unknown or tied"
+    )
+  }
+})
+
+testthat::test_that("BX-3: a vintage with events but no source_files row stops the check", {
+  con <- sparse_fixture()
+  seed_first_vintage(con)
+  # vy never reached source_files, yet publishes March live; v2 lacks March.
+  # (Registered to obtain its surrogate key, then its row is removed.)
+  register_vintage(con, "test:vy", "2026-03-20", "2026-03-21 10:00:00")
+  legacy_events(con, "test:vy", "2026-03-31", 47, "2026-03-20")
+  DBI::dbExecute(con, "DELETE FROM raw.source_files WHERE vintage_id = 'test:vy'")
+  bx3_marked_v2(con)
+  # v2 also lacks February, which v1 publishes: give it a tombstone so that only
+  # the unregistered peer is in question.
+  legacy_events(con, "test:v2", "2026-02-28", NA_real_, "2026-04-15", deleted = TRUE)
+  testthat::expect_error(
+    assert_vintage_statement_complete(con, sparse_item("test:v2")), "unknown or tied"
+  )
+})
+
+testthat::test_that("BX-3: a publication-date tie between a value and a tombstone stops the check", {
+  con <- sparse_fixture()
+  seed_first_vintage(con)
+  # v1b shares v1's publication date and withdraws February; the vintage ID used
+  # to break the tie in favour of the tombstone.
+  register_vintage(con, "test:v1b", "2026-03-15", "2026-03-17 10:00:00")
+  legacy_events(con, "test:v1b", "2026-02-28", NA_real_, "2026-03-15", deleted = TRUE)
+  bx3_marked_v2(con)
+  testthat::expect_error(
+    assert_vintage_statement_complete(con, sparse_item("test:v2")), "latest state undecided"
+  )
+})
