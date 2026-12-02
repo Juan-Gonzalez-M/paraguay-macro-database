@@ -259,6 +259,54 @@ testthat::test_that("BR-5: a rejected reuse leaves no release, link or attempt b
   testthat::expect_equal(counts(con), before)
 })
 
+# BW-5. On a database a schema step behind, opening it migrates it, and step 51
+# deletes and commits the dim_series rows of the source it re-ingests. The
+# reuse refusal must come before that write: the target keeps its rows and its
+# schema, and the migration runs only once the check has passed.
+testthat::test_that("BW-5: a rejected reuse leaves a pending migration unapplied", {
+  root <- tempfile("sparse_guard_")
+  dir.create(root); ensure_dirs(root)
+  withr::defer(unlink(root, recursive = TRUE))
+  file.copy(file.path(project_test_root, "config"), root, recursive = TRUE)
+  db_path <- file.path(root, "database", "guard.duckdb")
+  con <- connect_project_database(db_path)
+  initialize_database(con, root)
+  seed_first_vintage(con)
+  seed_legacy_sparse_vintage(con)
+  # Back to schema 50, holding a stored EPHC vintage that step 51 re-ingests.
+  DBI::dbExecute(con, "DELETE FROM audit.schema_version WHERE version >= 51")
+  DBI::dbExecute(con, paste(
+    "INSERT INTO source_files (vintage_id, source_id, ingestion_status) VALUES",
+    "('ine_ephc:v1', 'ine_ephc', 'completed')"
+  ))
+  DBI::dbExecute(con, paste(
+    "INSERT INTO canonical.dim_series (series_id, source_id, label, first_vintage_id, series_sk)",
+    "VALUES ('ine_ephc:lane', 'ine_ephc', 'EPHC lane', 'ine_ephc:v1', 999)"
+  ))
+  state <- function(con) list(
+    versions = sort(DBI::dbGetQuery(con, "SELECT version FROM audit.schema_version")$version),
+    ephc_series = DBI::dbGetQuery(con,
+      "SELECT count(*) AS n FROM canonical.dim_series WHERE source_id = 'ine_ephc'")$n[[1]],
+    ephc_status = DBI::dbGetQuery(con,
+      "SELECT ingestion_status FROM source_files WHERE vintage_id = 'ine_ephc:v1'")$ingestion_status
+  )
+  before <- state(con)
+  DBI::dbDisconnect(con, shutdown = TRUE)
+  testthat::expect_equal(before$ephc_series, 1)
+  manifest <- tibble::tibble(
+    source_id = "test", source_label = "test", publisher = "test", source_format = "xlsx",
+    ingest_mode = "test", semantic_status = "curated", path = file.path(root, "test-v2.xlsx"),
+    source_file = "test:v2.xlsx", sha256 = "test:v2", vintage_id = "test:v2"
+  )
+  testthat::expect_error(
+    run_manifest_pipeline(root, tibble::tibble(), manifest, db_path = db_path),
+    "rebuild_from_archive.R"
+  )
+  con <- connect_project_database(db_path, read_only = TRUE)
+  on.exit(DBI::dbDisconnect(con, shutdown = TRUE), add = TRUE)
+  testthat::expect_equal(state(con), before)
+})
+
 # The whole-statement write record is a table change, so it is a schema step:
 # a fresh database starts at 52 with the table, and a schema-51 database with
 # vintages already stored gains the table and the step, keeps its vintages, and
