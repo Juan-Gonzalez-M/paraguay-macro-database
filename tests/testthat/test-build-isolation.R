@@ -451,7 +451,7 @@ testthat::test_that("a direct DBI commit during validation cannot affect product
     DBI::dbExecute(con, "CHECKPOINT")
     file.copy(candidate, crashed)
     stop("validation crashed after a bare commit")
-  }), "bare commit")
+  }, root = root), "bare commit")
   # The window still put the candidate's real pointer back...
   testthat::expect_identical(DBI::dbGetQuery(con, "SELECT * FROM audit.active_data_release"), pointer_before)
   DBI::dbDisconnect(con, shutdown = TRUE)
@@ -576,7 +576,7 @@ testthat::test_that("the provisional window refuses a connection to the publishe
   decisions_before <- DBI::dbGetQuery(con, "SELECT * FROM audit.data_releases ORDER BY data_release_id")
   ran <- FALSE
   testthat::expect_error(
-    with_candidate_release_pointer(con, published$release_id, ran <- TRUE),
+    with_candidate_release_pointer(con, published$release_id, ran <- TRUE, root = root),
     "opened on the published database"
   )
   testthat::expect_false(ran)
@@ -619,6 +619,33 @@ testthat::test_that("the published file is refused by identity, not by name and 
     "opened on the published database"
   )
   testthat::expect_false(ran)
+  DBI::dbDisconnect(con, shutdown = TRUE)
+  testthat::expect_identical(digest::digest(file = real, algo = "sha256"), before)
+})
+
+# BX-1. Without a root the window had nothing to compare file identity with, so
+# a direct call on a connection to the published file, reached under another
+# name through the production symlink, wrote the provisional pointer and
+# decision into production. The root is now required.
+testthat::test_that("the provisional window cannot be opened without the project root", {
+  root <- isolation_root()
+  production <- file.path(root, "database", "paraguay_macro_pilot.duckdb")
+  store <- file.path(root, "store")
+  dir.create(store)
+  real <- file.path(store, "real_publication.duckdb")
+  published <- published_fixture_database(real, value = 1)
+  testthat::skip_if_not(file.symlink(real, production))
+  before <- digest::digest(file = real, algo = "sha256")
+  con <- DBI::dbConnect(duckdb::duckdb(), real)
+  ran <- FALSE
+  testthat::expect_error(
+    with_candidate_release_pointer(con, published$release_id, ran <- TRUE),
+    "requires the project root"
+  )
+  testthat::expect_false(ran)
+  testthat::expect_equal(DBI::dbGetQuery(con, paste(
+    "SELECT count(*) AS n FROM audit.data_releases WHERE status = 'provisional'"
+  ))$n, 0)
   DBI::dbDisconnect(con, shutdown = TRUE)
   testthat::expect_identical(digest::digest(file = real, algo = "sha256"), before)
 })

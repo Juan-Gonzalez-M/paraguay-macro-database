@@ -667,9 +667,14 @@ with_candidate_release_pointer <- function(con, release_id, code, root = NULL) {
   if (is.null(release_id) || length(release_id) != 1L || is.na(release_id) ||
       !database_object_exists(con, "active_data_release") ||
       !database_object_exists(con, "data_releases")) return(force(code))
-  if (is_production_database_path(
-    connection_database_path(con), if (is.null(root)) NULL else production_database_path(root)
-  )) stop(
+  # Without the root there is no configured production file to compare identity
+  # with, and a published file reached under another name would pass the layout
+  # test. So the root is required rather than optional.
+  if (is.null(root) || length(root) != 1L || is.na(root) || !nzchar(root) || !dir.exists(root)) stop(
+    "with_candidate_release_pointer() requires the project root, to recognise the published ",
+    "database by file identity; nothing was written.", call. = FALSE
+  )
+  if (is_production_database_path(connection_database_path(con), production_database_path(root))) stop(
     "The provisional validation window was opened on the published database (",
     connection_database_path(con), "). It runs only on a candidate copy; nothing was written.",
     call. = FALSE
