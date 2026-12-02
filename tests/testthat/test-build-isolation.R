@@ -111,6 +111,9 @@ mutating_pipeline <- function(decision, new_value = 999) {
 isolation_root <- function(env = parent.frame()) {
   root <- withr::local_tempdir(.local_envir = env)
   ensure_dirs(root)
+  # A project root carries the source registry; the guards check for it.
+  dir.create(file.path(root, "config"))
+  file.copy(file.path(project_test_root, "config", "source_registry.csv"), file.path(root, "config"))
   root
 }
 
@@ -666,6 +669,39 @@ testthat::test_that("the provisional window cannot be opened without the project
     "SELECT count(*) AS n FROM audit.data_releases WHERE status = 'provisional'"
   ))$n, 0)
   DBI::dbDisconnect(con, shutdown = TRUE)
+  testthat::expect_identical(digest::digest(file = real, algo = "sha256"), before)
+})
+
+# BY-1. A root that exists but is not a project root names no configured
+# production file, so a production link outside the layout passed the identity
+# test. The window and the pipeline now refuse such a root before writing.
+testthat::test_that("the guards refuse a root that is not a project root", {
+  root <- isolation_root()
+  production <- file.path(root, "database", "paraguay_macro_pilot.duckdb")
+  store <- file.path(root, "store")
+  dir.create(store)
+  real <- file.path(store, "real_publication.duckdb")
+  published <- published_fixture_database(real, value = 1)
+  testthat::skip_if_not(file.symlink(real, production))
+  before <- digest::digest(file = real, algo = "sha256")
+  wrong <- withr::local_tempdir()
+  ensure_dirs(wrong)
+  con <- DBI::dbConnect(duckdb::duckdb(), real)
+  ran <- FALSE
+  testthat::expect_error(
+    with_candidate_release_pointer(con, published$release_id, ran <- TRUE, root = wrong),
+    "requires the project root"
+  )
+  testthat::expect_false(ran)
+  testthat::expect_equal(DBI::dbGetQuery(con, paste(
+    "SELECT count(*) AS n FROM audit.data_releases WHERE status = 'provisional'"
+  ))$n, 0)
+  DBI::dbDisconnect(con, shutdown = TRUE)
+  manifest <- tibble::tibble(source_id = "fixture", vintage_id = "fixture:v2")
+  testthat::expect_error(
+    run_manifest_pipeline(wrong, tibble::tibble(), manifest, db_path = real),
+    "requires the project root"
+  )
   testthat::expect_identical(digest::digest(file = real, algo = "sha256"), before)
 })
 

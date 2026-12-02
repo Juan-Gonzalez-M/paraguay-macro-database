@@ -612,6 +612,31 @@ is_production_database_path <- function(path, production = NULL) {
     same_database_file(path, production)
 }
 
+# A project root carries the source registry -- the test run_update.R makes
+# before it loads anything. Only such a root configures the production path
+# whose file identity the guards compare; for any other existing directory that
+# path names nothing, and the identity test would pass whatever the target.
+assert_project_root <- function(root, caller) {
+  if (is.null(root) || length(root) != 1L || is.na(root) || !nzchar(root) ||
+      !file.exists(file.path(root, "config", "source_registry.csv"))) stop(
+    caller, " requires the project root (a directory holding config/source_registry.csv), ",
+    "to recognise the published database by file identity; nothing was written.", call. = FALSE
+  )
+  invisible(TRUE)
+}
+
+# The refusal every function that writes a named target file makes before it
+# opens or copies anything: run_manifest_pipeline() and the reuse preflight.
+assert_not_production_target <- function(path, root, caller) {
+  assert_project_root(root, caller)
+  if (is_production_database_path(path, production_database_path(root))) stop(
+    caller, " refuses to write to the published database (", path, "). ",
+    "Use run_isolated_update(), which builds a candidate copy and promotes it. ",
+    "The published database is untouched.", call. = FALSE
+  )
+  invisible(TRUE)
+}
+
 # Whether the connection is inside a transaction, registered or not. DuckDB
 # refuses a nested BEGIN, so a BEGIN that succeeds proves there was none and is
 # closed at once.
@@ -670,10 +695,7 @@ with_candidate_release_pointer <- function(con, release_id, code, root = NULL) {
   # Without the root there is no configured production file to compare identity
   # with, and a published file reached under another name would pass the layout
   # test. So the root is required rather than optional.
-  if (is.null(root) || length(root) != 1L || is.na(root) || !nzchar(root) || !dir.exists(root)) stop(
-    "with_candidate_release_pointer() requires the project root, to recognise the published ",
-    "database by file identity; nothing was written.", call. = FALSE
-  )
+  assert_project_root(root, "with_candidate_release_pointer()")
   if (is_production_database_path(connection_database_path(con), production_database_path(root))) stop(
     "The provisional validation window was opened on the published database (",
     connection_database_path(con), "). It runs only on a candidate copy; nothing was written.",

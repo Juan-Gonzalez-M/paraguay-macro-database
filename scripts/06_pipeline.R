@@ -753,11 +753,12 @@ database_schema_behind <- function(db_path) {
 # The reuse check judges the migrated database -- the vintages a step forces to
 # re-ingest are no longer reused, and the write record exists -- but the
 # migration must not write to the target before the check passes. So when a
-# step is pending, the migration and the check run on a copy beside the target,
-# and only a copy that migrated completely and passed replaces the target: the
-# target itself is never migrated in place, so a refusal or a migration failing
-# between steps leaves it as it was.
+# step is pending, the migration and the check run on a disposable copy beside
+# the target, and the copy is then discarded. The preflight only checks: it
+# never replaces or writes the target. A passing check lets the caller migrate
+# the target in place by the normal path; a refusal leaves the target untouched.
 preflight_reused_vintages_on_copy <- function(root, db_path, manifest) {
+  assert_not_production_target(db_path, root, "preflight_reused_vintages_on_copy()")
   scratch <- tempfile(".reuse_preflight_", tmpdir = dirname(db_path), fileext = ".duckdb")
   on.exit(unlink(c(scratch, paste0(scratch, ".wal"))), add = TRUE)
   if (!file.copy(db_path, scratch) || (file.exists(paste0(db_path, ".wal")) &&
@@ -766,27 +767,9 @@ preflight_reused_vintages_on_copy <- function(root, db_path, manifest) {
     "Nothing was written.", call. = FALSE
   )
   con <- connect_project_database(scratch)
-  open <- TRUE
-  on.exit(if (open) DBI::dbDisconnect(con, shutdown = TRUE), add = TRUE, after = FALSE)
+  on.exit(DBI::dbDisconnect(con, shutdown = TRUE), add = TRUE, after = FALSE)
   initialize_database(con, root)
   assert_reused_vintages_complete(con, manifest)
-  DBI::dbExecute(con, "CHECKPOINT")
-  DBI::dbDisconnect(con, shutdown = TRUE)
-  open <- FALSE
-  if (database_schema_behind(scratch)) stop(
-    "The migrated copy still lacks a registered schema step, so it was not installed. ",
-    "The target is unchanged.", call. = FALSE
-  )
-  if (file.exists(paste0(scratch, ".wal"))) stop(
-    "The migrated copy kept a write-ahead log after its checkpoint, so it was not installed. ",
-    "The target is unchanged.", call. = FALSE
-  )
-  unlink(paste0(db_path, ".wal"))
-  if (!file.rename(scratch, db_path)) stop(
-    "Could not install the migrated, checked copy over ", db_path, ". The target is unchanged ",
-    "unless its write-ahead log was removed; discard this candidate and build a fresh one.",
-    call. = FALSE
-  )
   invisible(TRUE)
 }
 
@@ -800,11 +783,7 @@ run_manifest_pipeline <- function(root, registry, manifest, resolution_issues = 
     "run_manifest_pipeline() needs an explicit db_path: a candidate copy or a separate ",
     "rebuild target. Use run_isolated_update() to update the published database.", call. = FALSE
   )
-  if (is_production_database_path(db_path, production_database_path(root))) stop(
-    "run_manifest_pipeline() refuses to write to the published database (", db_path, "). ",
-    "Use run_isolated_update(), which builds a candidate copy and promotes it. ",
-    "The published database is untouched.", call. = FALSE
-  )
+  assert_not_production_target(db_path, root, "run_manifest_pipeline()")
   if (!nrow(manifest)) stop("The file manifest is empty.", call. = FALSE)
   release_id <- make_release_id(manifest)
   run_started_at <- Sys.time()

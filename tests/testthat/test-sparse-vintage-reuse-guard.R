@@ -375,10 +375,8 @@ testthat::test_that("BX-4: a missing step below the highest version still gets t
   bw5_case(51L)
 })
 
-# BX-4. And the target itself is never migrated: the copy that was migrated and
-# checked replaces it, so a migration failing between steps cannot leave the
-# target half-migrated.
-testthat::test_that("BX-4: the checked, migrated copy replaces the target", {
+# BX-4. A migration failing on the copy leaves the target exactly as it was.
+testthat::test_that("BX-4: a migration failing on the preflight copy leaves the target", {
   root <- tempfile("sparse_guard_")
   dir.create(root); ensure_dirs(root)
   withr::defer(unlink(root, recursive = TRUE))
@@ -404,7 +402,10 @@ testthat::test_that("BX-4: the checked, migrated copy replaces the target", {
   testthat::expect_length(list.files(dirname(db_path), pattern = "preflight", all.files = TRUE), 0L)
 })
 
-testthat::test_that("BX-4: after a passing preflight the target is the migrated copy", {
+# BY-1. The preflight only checks. A passing check leaves the target exactly as
+# it was -- the migration then runs on the target by the normal path, which has
+# already refused production -- so the preflight never replaces or writes it.
+testthat::test_that("BY-1: a passing preflight leaves the target unchanged", {
   root <- tempfile("sparse_guard_")
   dir.create(root); ensure_dirs(root)
   withr::defer(unlink(root, recursive = TRUE))
@@ -415,15 +416,60 @@ testthat::test_that("BX-4: after a passing preflight the target is the migrated 
   seed_first_vintage(con)
   DBI::dbExecute(con, "DELETE FROM audit.schema_version WHERE version = 51")
   DBI::dbDisconnect(con, shutdown = TRUE)
+  before <- digest::digest(file = db_path, algo = "sha256")
   preflight_reused_vintages_on_copy(root, db_path, tibble::tibble(source_id = "test", vintage_id = "test:v1"))
-  testthat::expect_false(database_schema_behind(db_path))
+  testthat::expect_identical(digest::digest(file = db_path, algo = "sha256"), before)
+  testthat::expect_true(database_schema_behind(db_path))
   testthat::expect_length(list.files(dirname(db_path), pattern = "preflight", all.files = TRUE), 0L)
+  # The normal path migrates the target in place.
+  con <- connect_project_database(db_path)
+  initialize_database(con, root)
+  DBI::dbDisconnect(con, shutdown = TRUE)
+  testthat::expect_false(database_schema_behind(db_path))
   # A freshly initialised database is not behind.
   fresh <- file.path(root, "database", "fresh.duckdb")
   con <- connect_project_database(fresh)
   initialize_database(con, root)
   DBI::dbDisconnect(con, shutdown = TRUE)
   testthat::expect_false(database_schema_behind(fresh))
+})
+
+# BY-1. Called directly, the preflight refuses the published file -- by its
+# place in the layout and, through a production link, by file identity -- and a
+# root that is not a project root, before it copies or writes anything.
+testthat::test_that("BY-1: a direct preflight call refuses production and a wrong root", {
+  root <- tempfile("sparse_guard_")
+  dir.create(root); ensure_dirs(root)
+  withr::defer(unlink(root, recursive = TRUE))
+  file.copy(file.path(project_test_root, "config"), root, recursive = TRUE)
+  store <- file.path(root, "store")
+  dir.create(store)
+  real <- file.path(store, "real_publication.duckdb")
+  con <- connect_project_database(real)
+  initialize_database(con, root)
+  seed_first_vintage(con)
+  DBI::dbExecute(con, "DELETE FROM audit.schema_version WHERE version = 51")
+  DBI::dbDisconnect(con, shutdown = TRUE)
+  manifest <- tibble::tibble(source_id = "test", vintage_id = "test:v1")
+  production <- file.path(root, "database", "paraguay_macro_pilot.duckdb")
+  laid_out <- file.path(tempfile("layout_"), "database", "paraguay_macro_pilot.duckdb")
+  dir.create(dirname(laid_out), recursive = TRUE)
+  withr::defer(unlink(dirname(dirname(laid_out)), recursive = TRUE))
+  file.copy(real, laid_out)
+  before <- digest::digest(file = real, algo = "sha256")
+  testthat::expect_error(preflight_reused_vintages_on_copy(root, laid_out, manifest),
+                         "refuses to write to the published database")
+  testthat::expect_identical(digest::digest(file = laid_out, algo = "sha256"), before)
+  testthat::skip_if_not(file.symlink(real, production))
+  testthat::expect_error(preflight_reused_vintages_on_copy(root, real, manifest),
+                         "refuses to write to the published database")
+  testthat::expect_identical(digest::digest(file = real, algo = "sha256"), before)
+  wrong <- withr::local_tempdir()
+  testthat::expect_error(preflight_reused_vintages_on_copy(wrong, real, manifest),
+                         "requires the project root")
+  testthat::expect_identical(digest::digest(file = real, algo = "sha256"), before)
+  testthat::expect_true(database_schema_behind(real))
+  testthat::expect_length(list.files(store, pattern = "preflight", all.files = TRUE), 0L)
 })
 
 # The whole-statement write record is a table change, so it is a schema step:
