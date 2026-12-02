@@ -428,6 +428,12 @@ testthat::test_that("a blocked candidate cannot be promoted through the atomic p
   record_data_release_decision(
     con, "release:bundle-x", "build:blocked", NA_character_, 30L, "blocked", 1L, 0L, "fixture"
   )
+  # BY-4. The pointer names the blocked build itself, so the blocked decision is
+  # the only condition the candidate fails.
+  DBI::dbExecute(con, paste(
+    "UPDATE audit.active_data_release SET data_release_id = 'build:blocked',",
+    "source_bundle_id = 'release:bundle-x'"
+  ))
   # BX-5. With a valid attempt for the blocked build, so that the refusal comes
   # from the decision and not from the missing attempt.
   DBI::dbWriteTable(con, DBI::Id(schema = "audit", table = "ingestion_run_attempts"), tibble::tibble(
