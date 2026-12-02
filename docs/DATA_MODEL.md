@@ -60,7 +60,8 @@ have no row. A stored vintage that would be reused (by the pipeline or by the wr
 positive evidence that it is complete (`assert_vintage_statement_complete()`): a live event for
 every series-period its own snapshot records, where it has one; a known, strict ingestion order
 against every other vintage with events for its source (a peer with no `source_files` row, no
-`first_ingested_at` or the same one, or the vintage itself without one, stops the check whatever
+`first_ingested_at` or the same one as the vintage or as another peer, or the vintage itself
+without one, stops the check whatever
 else it has); an event (a value or a tombstone) for every series-period still live in the latest
 state of the vintages before it, so a withdrawal is never left unrecorded behind a snapshot
 ("before" being a strictly earlier `first_ingested_at`, or a vintage its own revisions name as their

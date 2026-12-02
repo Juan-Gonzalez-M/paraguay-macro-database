@@ -141,9 +141,9 @@ assert_vintage_statement_complete <- function(con, item) {
   # source_files. A vintage with no events could not have been what the writer
   # compared against, so it does not count. Its ingestion order relative to this
   # vintage must be known and strict before anything else is judged: a peer with
-  # no source_files row, no first_ingested_at, or the same one -- or this vintage
-  # without one -- stops the check, because neither which vintage came first nor
-  # which withdrawals this one had to record can then be established. No tie rule
+  # no source_files row, no first_ingested_at, or the same one as this vintage or
+  # as another peer -- or this vintage without one -- stops the check, because
+  # neither which vintage came first nor which withdrawals this one had to record can then be established. No tie rule
   # and no ranking stands in for the missing order.
   registered <- DBI::dbGetQuery(con, paste0(
     "SELECT source_id, first_ingested_at FROM ", sources, " WHERE vintage_id = ", vintage
@@ -162,17 +162,20 @@ assert_vintage_statement_complete <- function(con, item) {
     " SELECT count(*) AS n,",
     " count(*) FILTER (WHERE f.first_ingested_at IS NULL) AS unknown,",
     " count(*) FILTER (WHERE f.first_ingested_at = v.first_ingested_at) AS tied,",
-    " count(*) FILTER (WHERE f.first_ingested_at < v.first_ingested_at) AS earlier",
+    " count(*) FILTER (WHERE f.first_ingested_at < v.first_ingested_at) AS earlier,",
+    " count(f.first_ingested_at) - count(DISTINCT f.first_ingested_at) AS peers_tied",
     " FROM p LEFT JOIN ", sources, " f USING (vintage_id)",
     " LEFT JOIN (SELECT first_ingested_at FROM ", sources, " WHERE vintage_id = ", vintage, ") v ON TRUE"
   ))
   own_order_unknown <- !nrow(registered) || is.na(registered$first_ingested_at[[1]])
-  if (peers$n[[1]] && (own_order_unknown || peers$unknown[[1]] || peers$tied[[1]])) {
+  if (peers$n[[1]] && (own_order_unknown || peers$unknown[[1]] || peers$tied[[1]] ||
+                       peers$peers_tied[[1]])) {
     vintage_statement_refusal(item, paste0(
       "its ingestion order relative to the ", peers$n[[1]], " other vintage(s) of its source is ",
       "unknown or tied (", if (own_order_unknown) "it has no first_ingested_at or no source_files row" else paste0(
         peers$unknown[[1]], " without a first_ingested_at or a source_files row, ",
-        peers$tied[[1]], " ingested at the same time"
+        peers$tied[[1]], " ingested at the same time as it, ",
+        peers$peers_tied[[1]], " ingested at the same time as another of them"
       ), "), so neither which vintage came first nor which withdrawals it had to record can be ",
       "established."
     ))

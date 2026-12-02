@@ -748,6 +748,45 @@ testthat::test_that("an attempt order the timestamps cannot establish is refused
   testthat::expect_equal(published_value(production), 1)
 })
 
+# BY-3. Two earlier attempts that tie or overlap with each other leave which of
+# them wrote the copy before the run unknown, even when both end before the
+# run's own starts. Every pair of attempts must be strictly ordered.
+testthat::test_that("earlier attempts that tie or overlap with each other are refused", {
+  root <- isolation_root()
+  production <- file.path(root, "database", "paraguay_macro_pilot.duckdb")
+  published <- published_fixture_database(production, value = 1)
+  before <- digest::digest(file = production, algo = "sha256")
+  t0 <- as.POSIXct("2026-11-01 10:00:00", tz = "UTC")
+  promote_with <- function(starts, ends, label) {
+    candidate <- file.path(root, "database", "candidates", paste0(label, ".duckdb"))
+    file.copy(production, candidate, overwrite = TRUE)
+    con <- DBI::dbConnect(duckdb::duckdb(), candidate)
+    DBI::dbExecute(con, "DELETE FROM audit.ingestion_run_attempts")
+    DBI::dbWriteTable(con, DBI::Id(schema = "audit", table = "ingestion_run_attempts"), tibble::tibble(
+      attempt_id = c("attempt:run", "attempt:early-a", "attempt:early-b"),
+      release_id = c(published$release_id, "release:bundle-y", "release:bundle-z"),
+      started_at = c(t0, starts), finished_at = c(t0 + 60, ends),
+      status = c("completed", "failed", "failed"), source_count = 1L,
+      error_count = c(0L, 1L, 1L), warning_count = 0L,
+      build_id = c(published$build_id, NA_character_, NA_character_)
+    ), append = TRUE)
+    DBI::dbDisconnect(con, shutdown = TRUE)
+    publish_candidate_atomically(
+      root, candidate, production, before,
+      list(build_id = published$build_id, attempt_id = "attempt:run",
+           expected_sha256 = digest::digest(file = candidate, algo = "sha256"))
+    )
+  }
+  testthat::expect_error(
+    promote_with(c(t0 - 600, t0 - 600), c(t0 - 500, t0 - 400), "earlier_tie"), "cannot be established"
+  )
+  testthat::expect_error(
+    promote_with(c(t0 - 600, t0 - 400), c(t0 - 300, t0 - 100), "earlier_overlap"), "cannot be established"
+  )
+  testthat::expect_identical(digest::digest(file = production, algo = "sha256"), before)
+  testthat::expect_equal(published_value(production), 1)
+})
+
 testthat::test_that("the decision, the pointer and the attempt must name one bundle", {
   root <- isolation_root()
   production <- file.path(root, "database", "paraguay_macro_pilot.duckdb")

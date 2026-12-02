@@ -564,6 +564,23 @@ testthat::test_that("BX-3: a tombstone of unknown or tied order cannot hide a wi
   }
 })
 
+# BY-3. Two peers tied with each other, both before the vintage judged, leave
+# their order -- and so which one's state is the latest -- unknown. The check
+# stops on any tie among the vintages with events for the source, not only on a
+# tie with the vintage judged.
+testthat::test_that("BY-3: two peers ingested at the same time stop the check", {
+  con <- sparse_fixture()
+  seed_first_vintage(con)
+  # vx shares v1's ingestion time and withdraws February; v2, marked as a whole
+  # statement, has no event for February.
+  register_vintage(con, "test:vx", "2026-03-20", "2026-03-16 10:00:00")
+  legacy_events(con, "test:vx", "2026-02-28", NA_real_, "2026-03-20", deleted = TRUE)
+  bx3_marked_v2(con)
+  testthat::expect_error(
+    assert_vintage_statement_complete(con, sparse_item("test:v2")), "unknown or tied"
+  )
+})
+
 testthat::test_that("BX-3: a vintage with events but no source_files row stops the check", {
   con <- sparse_fixture()
   seed_first_vintage(con)

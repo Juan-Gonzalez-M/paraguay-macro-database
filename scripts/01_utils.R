@@ -859,8 +859,9 @@ assert_candidate_promotable <- function(candidate, build_id, attempt_id) {
   # "Last" rests on timestamps: there is no persistent attempt sequence. So an
   # order they cannot establish is refused, never broken by a tie rule: every
   # other attempt must have started strictly before the run's own and finished,
-  # and finished no later than the run's own started. A missing start or end, a
-  # tie, an overlap, or an end before its start (a clock that went back) stops.
+  # and finished no later than the run's own started, and every pair of attempts
+  # must be so ordered. A missing start or end, a tie, an overlap, or an end
+  # before its start (a clock that went back) stops.
   attempts <- DBI::dbGetQuery(con, paste(
     "SELECT attempt_id, release_id, status, build_id, error_count,",
     "started_at, finished_at FROM audit.ingestion_run_attempts"
@@ -877,15 +878,25 @@ assert_candidate_promotable <- function(candidate, build_id, attempt_id) {
       "promoted. Production is untouched.", call. = FALSE
     )
   }
+  # Every pair, not only each attempt against the run's own: two earlier
+  # attempts that tie or overlap with each other leave the copy's history
+  # unordered too.
+  ordered <- attempts[order(attempts$started_at), , drop = FALSE]
+  n <- nrow(ordered)
+  pairwise_unordered <- n > 1L && !anyNA(ordered$started_at) && (
+    anyDuplicated(ordered$started_at) > 0L ||
+      isTRUE(any(ordered$finished_at[-n] > ordered$started_at[-1]))
+  )
   ambiguous <- nrow(own) != 1L || anyNA(attempts$started_at) ||
     is.na(own$finished_at[1]) || isTRUE(own$finished_at[1] < own$started_at[1]) ||
+    pairwise_unordered ||
     (nrow(others) > 0L && (
       anyNA(others$finished_at) || any(others$started_at >= own$started_at[1]) ||
       any(others$finished_at > own$started_at[1]) || any(others$finished_at < others$started_at)
     ))
   if (ambiguous) stop(
     "The order of the candidate's ingestion attempts cannot be established for ", attempt_id,
-    " (it is missing, or an attempt has no start or end time, ties with it, overlaps it, ",
+    " (it is missing, or an attempt has no start or end time, ties with or overlaps another, ",
     "or ends before it starts), so it cannot be shown to be the last one to write the copy ",
     "and must not be promoted. Production is untouched. If the copy is legitimate, discard ",
     "it and rebuild it from the published database in a fresh run.", call. = FALSE
