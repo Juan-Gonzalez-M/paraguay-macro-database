@@ -491,13 +491,16 @@ testthat::test_that("a direct DBI commit during validation cannot affect product
   # BX-5. With a clean last attempt for the build, so that the refusal is the
   # provisional pointer and not a missing attempt.
   check <- DBI::dbConnect(duckdb::duckdb(), crashed)
-  DBI::dbWriteTable(check, DBI::Id(schema = "audit", table = "ingestion_run_attempts"), tibble::tibble(
-    attempt_id = "attempt:crashed", release_id = published$release_id, started_at = Sys.time(),
-    finished_at = Sys.time(), status = "completed", source_count = 1L, error_count = 0L,
-    warning_count = 0L, build_id = published$build_id
-  ), append = TRUE)
+  # CB-1. The copy kept the attempt that was open when it was taken; closing that
+  # very attempt, rather than adding another, leaves the provisional pointer as
+  # the only condition the copy fails.
+  DBI::dbExecute(check, paste(
+    "UPDATE audit.ingestion_run_attempts SET status = 'completed', finished_at = current_timestamp,",
+    "error_count = 0, warning_count = 0, build_id =", DBI::dbQuoteString(check, published$build_id),
+    "WHERE attempt_id = 'attempt:mid-validation'"
+  ))
   DBI::dbDisconnect(check, shutdown = TRUE)
-  crashed_attempt <- "attempt:crashed"
+  crashed_attempt <- "attempt:mid-validation"
   for (build in c(published$build_id, paste0("provisional:", published$release_id))) {
     testthat::expect_error(publish_candidate_atomically(
       root, crashed, production, before,
@@ -874,13 +877,13 @@ testthat::test_that("the provisional window accepts this run's candidate copy an
   testthat::expect_identical(inside, PROVISIONAL_POINTER_MARK)
   testthat::expect_identical(DBI::dbGetQuery(con, "SELECT * FROM audit.active_data_release"), pointer_before)
   # Once the attempt has a decision of its own it is no longer mid-validation.
-  DBI::dbExecute(con, paste(
-    "UPDATE audit.ingestion_run_attempts SET status = 'completed', finished_at = current_timestamp",
-    "WHERE attempt_id = 'attempt:this-run'"
-  ))
+  # CB-2. The attempt stays open, so the refusal can only come from the decision.
+  record_data_release_decision(
+    con, published$release_id, "build:decided", "attempt:this-run", 30L, "blocked", 1L, 0L, "fixture"
+  )
   testthat::expect_error(
     with_candidate_release_pointer(con, published$release_id, NULL, root = root),
-    "no evidence that it is this run's candidate copy"
+    "already has a decision"
   )
   DBI::dbDisconnect(con, shutdown = TRUE)
   testthat::expect_identical(digest::digest(file = production, algo = "sha256"), before)
