@@ -731,25 +731,34 @@ assert_reused_vintages_complete <- function(con, manifest) {
 # Whether opening this file for writing would run a schema migration step. A
 # step can delete and commit rows (dim_series, events, mappings) of the sources
 # it forces to re-ingest, so it must not run before the reuse check has passed.
+# A step applies whenever its own version is missing, so every registered
+# version is compared, not the highest one; a file without a schema_version
+# table counts as behind.
 database_schema_behind <- function(db_path) {
   if (!file.exists(db_path)) return(FALSE)
   con <- DBI::dbConnect(duckdb::duckdb(), db_path, read_only = TRUE)
   on.exit(DBI::dbDisconnect(con, shutdown = TRUE), add = TRUE)
-  if (!database_object_exists(con, "schema_version")) return(FALSE)
-  current <- DBI::dbGetQuery(con, paste(
-    "SELECT max(version) AS v FROM", database_object_qualified_name(con, "schema_version")
-  ))$v[[1]]
-  target <- max(vapply(SCHEMA_MIGRATIONS, function(step) as.integer(step$version), integer(1)))
-  is.na(current) || current < target
+  if (!database_object_exists(con, "schema_version")) return(TRUE)
+  applied <- DBI::dbGetQuery(con, paste(
+    "SELECT version FROM", database_object_qualified_name(con, "schema_version")
+  ))$version
+  # Version 2 is the one registered version initialize_database() never
+  # records: its step runs only while version 3 is missing, which this already
+  # catches. Any other unrecorded version makes every run look behind, which is
+  # the safe side (the preflight copy runs every time).
+  registered <- vapply(SCHEMA_MIGRATIONS, function(step) as.integer(step$version), integer(1))
+  !all(setdiff(registered, 2L) %in% applied)
 }
 
 # The reuse check judges the migrated database -- the vintages a step forces to
 # re-ingest are no longer reused, and the write record exists -- but the
 # migration must not write to the target before the check passes. So when a
-# step is pending, the migration and the check run first on a throwaway copy;
-# the migration itself is unchanged and runs on the target only afterwards.
+# step is pending, the migration and the check run on a copy beside the target,
+# and only a copy that migrated completely and passed replaces the target: the
+# target itself is never migrated in place, so a refusal or a migration failing
+# between steps leaves it as it was.
 preflight_reused_vintages_on_copy <- function(root, db_path, manifest) {
-  scratch <- tempfile("reuse_preflight_", fileext = ".duckdb")
+  scratch <- tempfile(".reuse_preflight_", tmpdir = dirname(db_path), fileext = ".duckdb")
   on.exit(unlink(c(scratch, paste0(scratch, ".wal"))), add = TRUE)
   if (!file.copy(db_path, scratch) || (file.exists(paste0(db_path, ".wal")) &&
       !file.copy(paste0(db_path, ".wal"), paste0(scratch, ".wal")))) stop(
@@ -757,9 +766,28 @@ preflight_reused_vintages_on_copy <- function(root, db_path, manifest) {
     "Nothing was written.", call. = FALSE
   )
   con <- connect_project_database(scratch)
-  on.exit(DBI::dbDisconnect(con, shutdown = TRUE), add = TRUE, after = FALSE)
+  open <- TRUE
+  on.exit(if (open) DBI::dbDisconnect(con, shutdown = TRUE), add = TRUE, after = FALSE)
   initialize_database(con, root)
   assert_reused_vintages_complete(con, manifest)
+  DBI::dbExecute(con, "CHECKPOINT")
+  DBI::dbDisconnect(con, shutdown = TRUE)
+  open <- FALSE
+  if (database_schema_behind(scratch)) stop(
+    "The migrated copy still lacks a registered schema step, so it was not installed. ",
+    "The target is unchanged.", call. = FALSE
+  )
+  if (file.exists(paste0(scratch, ".wal"))) stop(
+    "The migrated copy kept a write-ahead log after its checkpoint, so it was not installed. ",
+    "The target is unchanged.", call. = FALSE
+  )
+  unlink(paste0(db_path, ".wal"))
+  if (!file.rename(scratch, db_path)) stop(
+    "Could not install the migrated, checked copy over ", db_path, ". The target is unchanged ",
+    "unless its write-ahead log was removed; discard this candidate and build a fresh one.",
+    call. = FALSE
+  )
+  invisible(TRUE)
 }
 
 run_manifest_pipeline <- function(root, registry, manifest, resolution_issues = tibble(),

@@ -69,9 +69,11 @@ tombstone also stops); and then either a `vintage_statement_writes` row, a snaps
 first vintage with events for its source. A vintage after the first with neither a row nor a
 snapshot fails closed: the guard does not reconstruct from events what a
 legacy vintage should have held. The pipeline checks every vintage it would reuse before it stages
-the release or writes anything for the bundle, including a pending schema migration step (when one
-is pending, the migration and the check run first on a throwaway copy of the target, so a refusal
-leaves the target unmigrated), and the writer checks before it touches
+the release or writes anything for the bundle, including a pending schema migration step (when any
+registered version is missing from `schema_version`, not only the highest, the migration and the
+check run on a copy beside the target, and only a copy that migrated completely and passed replaces
+the target; the target is never migrated in place, so a refusal or a migration failing between
+steps leaves it as it was), and the writer checks before it touches
 `dim_series`. Nothing is completed in place; the remedy is a rebuild from `input_archive/` with
 `rebuild_from_archive.R`, which writes every vintage with the current writer. A legacy vintage that
 is first by `first_ingested_at` but was written by a retry after a later-registered vintage, and has

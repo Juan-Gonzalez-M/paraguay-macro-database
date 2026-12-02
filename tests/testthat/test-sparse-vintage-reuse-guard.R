@@ -317,7 +317,7 @@ testthat::test_that("BR-5: a rejected reuse leaves no release, link or attempt b
 # deletes and commits the dim_series rows of the source it re-ingests. The
 # reuse refusal must come before that write: the target keeps its rows and its
 # schema, and the migration runs only once the check has passed.
-testthat::test_that("BW-5: a rejected reuse leaves a pending migration unapplied", {
+bw5_case <- function(missing_versions) {
   root <- tempfile("sparse_guard_")
   dir.create(root); ensure_dirs(root)
   withr::defer(unlink(root, recursive = TRUE))
@@ -327,8 +327,11 @@ testthat::test_that("BW-5: a rejected reuse leaves a pending migration unapplied
   initialize_database(con, root)
   seed_first_vintage(con)
   seed_legacy_sparse_vintage(con)
-  # Back to schema 50, holding a stored EPHC vintage that step 51 re-ingests.
-  DBI::dbExecute(con, "DELETE FROM audit.schema_version WHERE version >= 51")
+  # Back to schema 50 (or with step 51 alone missing), holding a stored EPHC
+  # vintage that step 51 re-ingests.
+  DBI::dbExecute(con, paste(
+    "DELETE FROM audit.schema_version WHERE version IN (", paste(missing_versions, collapse = ", "), ")"
+  ))
   DBI::dbExecute(con, paste(
     "INSERT INTO source_files (vintage_id, source_id, ingestion_status) VALUES",
     "('ine_ephc:v1', 'ine_ephc', 'completed')"
@@ -359,6 +362,68 @@ testthat::test_that("BW-5: a rejected reuse leaves a pending migration unapplied
   con <- connect_project_database(db_path, read_only = TRUE)
   on.exit(DBI::dbDisconnect(con, shutdown = TRUE), add = TRUE)
   testthat::expect_equal(state(con), before)
+}
+
+testthat::test_that("BW-5: a rejected reuse leaves a pending migration unapplied", {
+  bw5_case(c(51L, 52L))
+})
+
+# BX-4. The preflight ran only when max(version) was behind, but a step applies
+# whenever its own version is missing: with 52 recorded and 51 missing, step 51
+# ran on the target before the refusal.
+testthat::test_that("BX-4: a missing step below the highest version still gets the preflight", {
+  bw5_case(51L)
+})
+
+# BX-4. And the target itself is never migrated: the copy that was migrated and
+# checked replaces it, so a migration failing between steps cannot leave the
+# target half-migrated.
+testthat::test_that("BX-4: the checked, migrated copy replaces the target", {
+  root <- tempfile("sparse_guard_")
+  dir.create(root); ensure_dirs(root)
+  withr::defer(unlink(root, recursive = TRUE))
+  file.copy(file.path(project_test_root, "config"), root, recursive = TRUE)
+  db_path <- file.path(root, "database", "guard.duckdb")
+  con <- connect_project_database(db_path)
+  initialize_database(con, root)
+  seed_first_vintage(con)
+  DBI::dbExecute(con, "DELETE FROM audit.schema_version WHERE version = 51")
+  DBI::dbDisconnect(con, shutdown = TRUE)
+  testthat::expect_true(database_schema_behind(db_path))
+  manifest <- tibble::tibble(source_id = "test", vintage_id = "test:v1")
+  # A migration that fails on the copy leaves the target exactly as it was.
+  before <- digest::digest(file = db_path, algo = "sha256")
+  preflight <- preflight_reused_vintages_on_copy
+  environment(preflight) <- list2env(list(initialize_database = function(con, root = NULL) {
+    DBI::dbExecute(con, "DELETE FROM audit.schema_version WHERE version = 50")
+    stop("migration failed between steps")
+  }), parent = environment(preflight_reused_vintages_on_copy))
+  testthat::expect_error(preflight(root, db_path, manifest), "between steps")
+  testthat::expect_identical(digest::digest(file = db_path, algo = "sha256"), before)
+  testthat::expect_true(database_schema_behind(db_path))
+  testthat::expect_length(list.files(dirname(db_path), pattern = "preflight", all.files = TRUE), 0L)
+})
+
+testthat::test_that("BX-4: after a passing preflight the target is the migrated copy", {
+  root <- tempfile("sparse_guard_")
+  dir.create(root); ensure_dirs(root)
+  withr::defer(unlink(root, recursive = TRUE))
+  file.copy(file.path(project_test_root, "config"), root, recursive = TRUE)
+  db_path <- file.path(root, "database", "guard.duckdb")
+  con <- connect_project_database(db_path)
+  initialize_database(con, root)
+  seed_first_vintage(con)
+  DBI::dbExecute(con, "DELETE FROM audit.schema_version WHERE version = 51")
+  DBI::dbDisconnect(con, shutdown = TRUE)
+  preflight_reused_vintages_on_copy(root, db_path, tibble::tibble(source_id = "test", vintage_id = "test:v1"))
+  testthat::expect_false(database_schema_behind(db_path))
+  testthat::expect_length(list.files(dirname(db_path), pattern = "preflight", all.files = TRUE), 0L)
+  # A freshly initialised database is not behind.
+  fresh <- file.path(root, "database", "fresh.duckdb")
+  con <- connect_project_database(fresh)
+  initialize_database(con, root)
+  DBI::dbDisconnect(con, shutdown = TRUE)
+  testthat::expect_false(database_schema_behind(fresh))
 })
 
 # The whole-statement write record is a table change, so it is a schema step:
