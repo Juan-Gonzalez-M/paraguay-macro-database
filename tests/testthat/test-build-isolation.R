@@ -886,6 +886,38 @@ testthat::test_that("the provisional window accepts this run's candidate copy an
   testthat::expect_identical(digest::digest(file = production, algo = "sha256"), before)
 })
 
+# CA-1, the pipeline's side. The window's content guard comes too late for
+# run_manifest_pipeline(), which writes its attempt and per-source data first,
+# and before those writes a fresh copy of production cannot be told from
+# production by content. A candidate or rebuild target is a file this run
+# creates or copies, so an existing target that is a symbolic link or has more
+# than one hard link is refused before anything opens it.
+testthat::test_that("the pipeline refuses an existing target that is a link, whatever its name", {
+  root <- isolation_root()
+  production <- file.path(root, "database", "paraguay_macro_pilot.duckdb")
+  store <- file.path(root, "store")
+  dir.create(store)
+  real <- file.path(store, "real_publication.duckdb")
+  published <- published_fixture_database(real, value = 1)
+  testthat::skip_if_not(file.symlink(real, production))
+  before <- digest::digest(file = real, algo = "sha256")
+  manifest <- tibble::tibble(source_id = "fixture", vintage_id = "fixture:v2")
+  bare <- withr::local_tempdir()
+  ensure_dirs(bare)
+  dir.create(file.path(bare, "config"))
+  file.copy(file.path(project_test_root, "config", "source_registry.csv"), file.path(bare, "config"))
+  hard <- file.path(bare, "database", "work_copy.duckdb")
+  testthat::skip_if_not(file.link(real, hard))
+  soft <- file.path(bare, "database", "soft_copy.duckdb")
+  testthat::skip_if_not(file.symlink(real, soft))
+  for (target in c(hard, soft)) testthat::expect_error(
+    run_manifest_pipeline(bare, tibble::tibble(), manifest, db_path = target),
+    "is a link"
+  )
+  testthat::expect_identical(digest::digest(file = real, algo = "sha256"), before)
+  testthat::expect_false(file.exists(paste0(real, ".wal")))
+})
+
 # BX-2. "Last attempt" rests on timestamps, and there is no persistent attempt
 # sequence. A tie used to be broken by the hash-derived attempt ID, and a failed
 # attempt whose clock went back sorted before the run's own; the decision's own

@@ -662,6 +662,17 @@ assert_project_root <- function(root, caller, target = NULL) {
   invisible(TRUE)
 }
 
+# Whether an existing path is a symbolic link or a file with more than one
+# hard link. A missing path is neither.
+is_linked_file <- function(path) {
+  if (is.null(path) || length(path) != 1L || is.na(path) || !nzchar(path)) return(FALSE)
+  link <- Sys.readlink(path)
+  if (!is.na(link) && nzchar(link)) return(TRUE)
+  if (!file.exists(path)) return(FALSE)
+  links <- tryCatch(fs::file_info(path, follow = FALSE)$hard_links, error = function(e) NA)
+  is.na(links) || links > 1
+}
+
 # The refusal every function that writes a named target file makes before it
 # opens or copies anything: run_manifest_pipeline() and the reuse preflight.
 assert_not_production_target <- function(path, root, caller) {
@@ -674,6 +685,14 @@ assert_not_production_target <- function(path, root, caller) {
   if (is_production_database_path(path)) refuse()
   assert_project_root(root, caller, path)
   if (is_production_database_path(path, production_database_path(root))) refuse()
+  # A candidate or rebuild target is a file this run creates or copies. An
+  # existing one that is a symbolic link, or has another hard link, may be a
+  # publication under a name and place no path test knows (CA-1), and before
+  # the run writes there is no content to tell a copy from the original.
+  if (is_linked_file(path)) stop(
+    caller, " refuses a target that is a link (", path, "): a symbolic link or a file with more ",
+    "than one hard link may be a published database. Nothing was written.", call. = FALSE
+  )
   invisible(TRUE)
 }
 
