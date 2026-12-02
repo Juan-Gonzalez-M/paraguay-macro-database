@@ -711,6 +711,56 @@ testthat::test_that("the guards refuse a root that is not a project root", {
   testthat::expect_identical(digest::digest(file = real, algo = "sha256"), before)
 })
 
+# BZ-1. file.exists() is TRUE for a directory, so a root whose
+# config/source_registry.csv was a directory passed as a project root, and with
+# no production file in it the identity test compared the target with nothing.
+# The registry must be a regular file, and a root whose production path is not
+# a regular file confines the target to that root's database/ directory.
+testthat::test_that("the guards refuse a registry directory and a target outside a root without production", {
+  root <- isolation_root()
+  production <- file.path(root, "database", "paraguay_macro_pilot.duckdb")
+  store <- file.path(root, "store")
+  dir.create(store)
+  real <- file.path(store, "real_publication.duckdb")
+  published <- published_fixture_database(real, value = 1)
+  testthat::skip_if_not(file.symlink(real, production))
+  before <- digest::digest(file = real, algo = "sha256")
+  manifest <- tibble::tibble(source_id = "fixture", vintage_id = "fixture:v2")
+  # A root whose registry is a directory.
+  fake <- withr::local_tempdir()
+  ensure_dirs(fake)
+  dir.create(file.path(fake, "config", "source_registry.csv"), recursive = TRUE)
+  # A root with a regular registry but no production file of its own.
+  bare <- withr::local_tempdir()
+  ensure_dirs(bare)
+  dir.create(file.path(bare, "config"))
+  file.copy(file.path(project_test_root, "config", "source_registry.csv"), file.path(bare, "config"))
+  # A root whose production path is a directory.
+  hollow <- withr::local_tempdir()
+  ensure_dirs(hollow)
+  dir.create(file.path(hollow, "config"))
+  file.copy(file.path(project_test_root, "config", "source_registry.csv"), file.path(hollow, "config"))
+  dir.create(file.path(hollow, "database", "paraguay_macro_pilot.duckdb"), recursive = TRUE)
+  con <- DBI::dbConnect(duckdb::duckdb(), real)
+  ran <- 0L
+  for (wrong in c(fake, bare, hollow)) {
+    testthat::expect_error(
+      with_candidate_release_pointer(con, published$release_id, ran <- ran + 1L, root = wrong),
+      "requires the project root"
+    )
+  }
+  testthat::expect_identical(ran, 0L)
+  testthat::expect_equal(DBI::dbGetQuery(con, paste(
+    "SELECT count(*) AS n FROM audit.data_releases WHERE status = 'provisional'"
+  ))$n, 0)
+  DBI::dbDisconnect(con, shutdown = TRUE)
+  for (wrong in c(fake, bare, hollow)) testthat::expect_error(
+    run_manifest_pipeline(wrong, tibble::tibble(), manifest, db_path = real),
+    "requires the project root"
+  )
+  testthat::expect_identical(digest::digest(file = real, algo = "sha256"), before)
+})
+
 # BX-2. "Last attempt" rests on timestamps, and there is no persistent attempt
 # sequence. A tie used to be broken by the hash-derived attempt ID, and a failed
 # attempt whose clock went back sorted before the run's own; the decision's own

@@ -12,6 +12,21 @@
 # file that does not publish an accepted decision (test-build-isolation.R).
 # All series and values are synthetic.
 
+# BZ-1. The window refuses a root whose production path is not a regular file
+# unless its target lies in that root's database/ directory. These fixtures
+# keep their candidates in temporary files, so the root they name carries a
+# placeholder production file: a regular file the candidates are not.
+with_production_placeholder <- function(root) {
+  dir.create(file.path(root, "config"), recursive = TRUE, showWarnings = FALSE)
+  if (!file.exists(file.path(root, "config", "source_registry.csv"))) file.copy(
+    file.path(project_test_root, "config", "source_registry.csv"), file.path(root, "config")
+  )
+  dir.create(file.path(root, "database"), showWarnings = FALSE)
+  file.create(production_database_path(root))
+  root
+}
+window_root <- with_production_placeholder(tempfile("window_root_"))
+
 pointer_fixture <- function(env = parent.frame(), reviewed = TRUE,
                             periods = as.Date("2024-01-31"), path = NULL) {
   if (is.null(path)) path <- withr::local_tempfile(fileext = ".duckdb", .local_envir = env)
@@ -111,14 +126,14 @@ testthat::test_that("the fixture's series is visible only through the candidate"
   )
   seen <- with_candidate_release_pointer(con, "release:candidate", DBI::dbGetQuery(
     con, "SELECT count(*) AS n FROM marts.v_research_series"
-  )$n[[1]], root = project_test_root)
+  )$n[[1]], root = window_root)
   testthat::expect_equal(seen, 1L)
 })
 
 testthat::test_that("RZ-4: a series entering in the candidate without reviewed evidence blocks", {
   con <- pointer_fixture()
   with_candidate_release_pointer(
-    con, "release:candidate", validate_research_eligibility_metadata(con, "release:candidate"), root = project_test_root
+    con, "release:candidate", validate_research_eligibility_metadata(con, "release:candidate"), root = window_root
   )
   testthat::expect_true("research_series_evidence_not_reviewed" %in% candidate_flags(con, "error"))
 })
@@ -126,7 +141,7 @@ testthat::test_that("RZ-4: a series entering in the candidate without reviewed e
 testthat::test_that("RZ-3: mixed conventions on a series first eligible in the candidate block", {
   con <- pointer_fixture(periods = as.Date(c("2024-01-31", "2024-02-01", "2024-03-31")))
   with_candidate_release_pointer(
-    con, "release:candidate", validate_temporal_contract(con, "release:candidate"), root = project_test_root
+    con, "release:candidate", validate_temporal_contract(con, "release:candidate"), root = window_root
   )
   testthat::expect_true(
     "temporal_convention_mixed_on_research_series" %in% candidate_flags(con, "error")
@@ -136,7 +151,7 @@ testthat::test_that("RZ-3: mixed conventions on a series first eligible in the c
 testthat::test_that("RZ-5: a projection carried only by the candidate is attributed to it", {
   con <- pointer_fixture(periods = as.Date(c("2024-01-31", "2026-06-30")))
   with_candidate_release_pointer(
-    con, "release:candidate", validate_observation_status_exposure(con, "release:candidate"), root = project_test_root
+    con, "release:candidate", validate_observation_status_exposure(con, "release:candidate"), root = window_root
   )
   testthat::expect_true(
     "publisher_statement_contains_projections" %in% candidate_flags(con, "warning")
@@ -151,7 +166,7 @@ testthat::test_that("RZ-5: a projection leaking into the realized view only in t
     "SELECT * FROM main.v_publisher_statement_latest"
   ))
   with_candidate_release_pointer(
-    con, "release:candidate", validate_observation_status_exposure(con, "release:candidate"), root = project_test_root
+    con, "release:candidate", validate_observation_status_exposure(con, "release:candidate"), root = window_root
   )
   testthat::expect_true("projections_in_realized_view" %in% candidate_flags(con, "error"))
 })
@@ -188,7 +203,7 @@ testthat::test_that("RZ-6: EEFF row conservation is judged on the candidate's pa
   con <- pointer_fixture()
   platform_fixture(con)
   with_candidate_release_pointer(
-    con, "release:candidate", validate_platform_contracts(con, "release:candidate", project_test_root), root = project_test_root
+    con, "release:candidate", validate_platform_contracts(con, "release:candidate", project_test_root), root = window_root
   )
   testthat::expect_true("research_entity_panel_row_loss" %in% candidate_flags(con, "error"))
 })
@@ -236,7 +251,7 @@ testthat::test_that("RZ-6: the catalogue and exploration controls see the candid
   ))$check_name
   testthat::expect_length(published, 0L)
   with_candidate_release_pointer(
-    con, "release:candidate", validate_platform_contracts(con, "release:candidate", project_test_root), root = project_test_root
+    con, "release:candidate", validate_platform_contracts(con, "release:candidate", project_test_root), root = window_root
   )
   testthat::expect_true("candidate_catalogue_not_reconciled" %in% candidate_flags(con, "error"))
 })
@@ -246,7 +261,7 @@ testthat::test_that("the real pointer is restored exactly and the provisional de
   con <- pointer_fixture()
   before <- pointer_snapshot(con)
   decisions <- DBI::dbGetQuery(con, "SELECT * FROM audit.data_releases ORDER BY 1")
-  inside <- with_candidate_release_pointer(con, "release:candidate", pointer_snapshot(con), root = project_test_root)
+  inside <- with_candidate_release_pointer(con, "release:candidate", pointer_snapshot(con), root = window_root)
   testthat::expect_equal(inside$source_bundle_id, "release:candidate")
   testthat::expect_identical(pointer_snapshot(con), before)
   testthat::expect_identical(DBI::dbGetQuery(con, "SELECT * FROM audit.data_releases ORDER BY 1"), decisions)
@@ -257,7 +272,7 @@ testthat::test_that("an error inside the window rolls the pointer back and propa
   con <- pointer_fixture()
   before <- pointer_snapshot(con)
   testthat::expect_error(
-    with_candidate_release_pointer(con, "release:candidate", stop("validation crashed"), root = project_test_root),
+    with_candidate_release_pointer(con, "release:candidate", stop("validation crashed"), root = window_root),
     "validation crashed"
   )
   testthat::expect_identical(pointer_snapshot(con), before)
@@ -290,7 +305,7 @@ testthat::test_that("the provisional pointer lives in the candidate copy only", 
     )
     DBI::dbDisconnect(reader, shutdown = TRUE)
     seen_now
-  }, root = project_test_root)
+  }, root = window_root)
   testthat::expect_equal(seen$writer, "release:candidate")
   testthat::expect_equal(seen$reader, "release:published")
   testthat::expect_equal(seen$reader_research, 0L)
@@ -305,6 +320,7 @@ testthat::test_that("a blocked candidate leaves the previously accepted product 
   dir.create(file.path(root, "outputs"))
   file.copy(file.path(project_test_root, "config"), root, recursive = TRUE)
   file.copy(file.path(project_test_root, "docs"), root, recursive = TRUE)
+  with_production_placeholder(root)
   manifest <- tibble::tibble(vintage_id = "fixture:v1", source_id = "fixture")
   validate_database(con, manifest, "release:candidate", root, db_path = NULL)
   errors <- candidate_flags(con, "error")
@@ -330,7 +346,7 @@ candidate_root <- function(env = parent.frame()) {
   dir.create(file.path(root, "outputs"))
   file.copy(file.path(project_test_root, "config"), root, recursive = TRUE)
   file.copy(file.path(project_test_root, "docs"), root, recursive = TRUE)
-  root
+  with_production_placeholder(root)
 }
 
 testthat::test_that("BK-1: the release gate judges the candidate's marts", {
@@ -368,7 +384,7 @@ testthat::test_that("BV-3: the window refuses to open inside a caller's transact
     open$begin(con)
     ran <- FALSE
     testthat::expect_error(
-      with_candidate_release_pointer(con, "release:candidate", ran <- TRUE, root = project_test_root),
+      with_candidate_release_pointer(con, "release:candidate", ran <- TRUE, root = window_root),
       "transaction is already open"
     )
     testthat::expect_false(ran)
@@ -378,7 +394,7 @@ testthat::test_that("BV-3: the window refuses to open inside a caller's transact
   }
   # Outside a transaction the window still opens on the same connection.
   testthat::expect_equal(with_candidate_release_pointer(
-    con, "release:candidate", pointer_snapshot(con)$source_bundle_id, root = project_test_root
+    con, "release:candidate", pointer_snapshot(con)$source_bundle_id, root = window_root
   ), "release:candidate")
 })
 
@@ -394,7 +410,7 @@ testthat::test_that("BV-4: a colliding decision ID is refused and left in place"
   decisions <- DBI::dbGetQuery(con, "SELECT * FROM audit.data_releases ORDER BY 1")
   ran <- FALSE
   testthat::expect_error(
-    with_candidate_release_pointer(con, "release:candidate", ran <- TRUE, root = project_test_root),
+    with_candidate_release_pointer(con, "release:candidate", ran <- TRUE, root = window_root),
     "already carries a decision"
   )
   testthat::expect_false(ran)
@@ -412,13 +428,13 @@ testthat::test_that("BK-2: a commit inside the window cannot leave the provision
     DBI::dbBegin(con)
     DBI::dbCommit(con)
     stop("validation crashed after committing")
-  }, root = project_test_root), "after committing")
+  }, root = window_root), "after committing")
   testthat::expect_identical(pointer_snapshot(con), before)
   testthat::expect_identical(DBI::dbGetQuery(con, "SELECT * FROM audit.data_releases ORDER BY 1"), decisions)
   testthat::expect_false(project_transaction_open(con))
   # And the connection is usable afterwards: the window left no state behind.
   testthat::expect_equal(with_candidate_release_pointer(
-    con, "release:candidate", pointer_snapshot(con)$source_bundle_id, root = project_test_root
+    con, "release:candidate", pointer_snapshot(con)$source_bundle_id, root = window_root
   ), "release:candidate")
 })
 
@@ -427,7 +443,7 @@ testthat::test_that("BK-2: the window leaves no table behind and none is reporte
   platform_fixture(con)
   tables <- function() DBI::dbGetQuery(con, "SELECT schema_name, table_name FROM duckdb_tables() ORDER BY 1, 2")
   outside <- tables()
-  testthat::expect_identical(with_candidate_release_pointer(con, "release:candidate", tables(), root = project_test_root), outside)
+  testthat::expect_identical(with_candidate_release_pointer(con, "release:candidate", tables(), root = window_root), outside)
   validate_database(con, tibble::tibble(vintage_id = "fixture:v1", source_id = "fixture"),
                     "release:candidate", candidate_root(), db_path = NULL)
   detail <- DBI::dbGetQuery(con, paste(
@@ -456,10 +472,10 @@ testthat::test_that("BW-3: re-entry is checked for a transaction and must own th
   testthat::expect_error(with_candidate_release_pointer(con, "release:candidate", {
     DBI::dbBegin(con)
     tryCatch(
-      with_candidate_release_pointer(con, "release:candidate", ran <- TRUE, root = project_test_root),
+      with_candidate_release_pointer(con, "release:candidate", ran <- TRUE, root = window_root),
       finally = DBI::dbRollback(con)
     )
-  }, root = project_test_root), "outside any transaction")
+  }, root = window_root), "outside any transaction")
   testthat::expect_false(ran)
   testthat::expect_identical(pointer_snapshot(con), before)
   # A provisional pointer that no open window owns -- left by a window that
@@ -476,7 +492,7 @@ testthat::test_that("BW-3: re-entry is checked for a transaction and must own th
     "'release:candidate', current_timestamp, 'provisional_candidate_validation')"
   ))
   testthat::expect_error(
-    with_candidate_release_pointer(con, "release:candidate", ran <- TRUE, root = project_test_root),
+    with_candidate_release_pointer(con, "release:candidate", ran <- TRUE, root = window_root),
     "no open validation window"
   )
   testthat::expect_false(ran)
@@ -489,7 +505,7 @@ testthat::test_that("BW-3: a transaction the body leaves open is rolled back bef
   testthat::expect_error(with_candidate_release_pointer(con, "release:candidate", {
     DBI::dbBegin(con)
     stop("validation failed inside its own transaction")
-  }, root = project_test_root), "inside its own transaction")
+  }, root = window_root), "inside its own transaction")
   # Whatever the caller does with the connection next, the restore holds.
   try(DBI::dbExecute(con, "ROLLBACK"), silent = TRUE)
   testthat::expect_identical(pointer_snapshot(con), before)
@@ -498,7 +514,7 @@ testthat::test_that("BW-3: a transaction the body leaves open is rolled back bef
   testthat::expect_error(with_candidate_release_pointer(con, "release:candidate", {
     DBI::dbBegin(con)
     TRUE
-  }, root = project_test_root), "left a transaction open")
+  }, root = window_root), "left a transaction open")
   try(DBI::dbExecute(con, "ROLLBACK"), silent = TRUE)
   testthat::expect_identical(pointer_snapshot(con), before)
   testthat::expect_identical(DBI::dbGetQuery(con, "SELECT * FROM audit.data_releases ORDER BY 1"), decisions)

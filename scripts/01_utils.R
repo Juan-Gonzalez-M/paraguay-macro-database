@@ -587,7 +587,7 @@ production_database_path <- function(root) file.path(root, "database", PRODUCTIO
 # the platform reports it, share device and inode -- which also catches a hard
 # link, which no path comparison can see.
 same_database_file <- function(a, b) {
-  if (!file.exists(a) || !file.exists(b)) return(FALSE)
+  if (!isTRUE(file_test("-f", a)) || !isTRUE(file_test("-f", b))) return(FALSE)
   if (identical(normalizePath(a, winslash = "/", mustWork = TRUE),
                 normalizePath(b, winslash = "/", mustWork = TRUE))) return(TRUE)
   if (!requireNamespace("fs", quietly = TRUE)) return(FALSE)
@@ -616,11 +616,38 @@ is_production_database_path <- function(path, production = NULL) {
 # before it loads anything. Only such a root configures the production path
 # whose file identity the guards compare; for any other existing directory that
 # path names nothing, and the identity test would pass whatever the target.
-assert_project_root <- function(root, caller) {
-  if (is.null(root) || length(root) != 1L || is.na(root) || !nzchar(root) ||
-      !file.exists(file.path(root, "config", "source_registry.csv"))) stop(
+# The registry must be a regular file (file.exists() is TRUE for a directory).
+# The production path must resolve, through any links, to a regular file. When
+# nothing exists there at all -- a dangling link or a directory is refused --
+# the root is bootstrapping its first build, and the target is then confined to
+# the root's own database/ directory, where run_isolated_update() and
+# rebuild_from_archive.R write: with no production file to compare identity
+# with, a target elsewhere could be a publication this root does not configure.
+assert_project_root <- function(root, caller, target = NULL) {
+  refuse <- function(why) stop(
     caller, " requires the project root (a directory holding config/source_registry.csv), ",
-    "to recognise the published database by file identity; nothing was written.", call. = FALSE
+    "to recognise the published database by file identity: ", why, "; nothing was written.",
+    call. = FALSE
+  )
+  if (is.null(root) || length(root) != 1L || is.na(root) || !nzchar(root) ||
+      !isTRUE(file_test("-d", root))) refuse("no such directory")
+  if (!isTRUE(file_test("-f", file.path(root, "config", "source_registry.csv")))) refuse(
+    "config/source_registry.csv is not a regular file"
+  )
+  production <- production_database_path(root)
+  if (isTRUE(file_test("-f", production))) return(invisible(TRUE))
+  link <- Sys.readlink(production)
+  if (file.exists(production) || (!is.na(link) && nzchar(link))) refuse(
+    "its production path is not a regular file"
+  )
+  database_dir <- normalizePath(file.path(root, "database"), winslash = "/", mustWork = FALSE)
+  target_dir <- if (is.null(target) || length(target) != 1L || is.na(target) || !nzchar(target)) {
+    NA_character_
+  } else normalizePath(dirname(target), winslash = "/", mustWork = FALSE)
+  inside <- !is.na(target_dir) && isTRUE(file_test("-d", database_dir)) &&
+    (identical(target_dir, database_dir) || startsWith(target_dir, paste0(database_dir, "/")))
+  if (!inside) refuse(
+    "it has no production file, so the target must lie inside its database/ directory"
   )
   invisible(TRUE)
 }
@@ -628,12 +655,15 @@ assert_project_root <- function(root, caller) {
 # The refusal every function that writes a named target file makes before it
 # opens or copies anything: run_manifest_pipeline() and the reuse preflight.
 assert_not_production_target <- function(path, root, caller) {
-  assert_project_root(root, caller)
-  if (is_production_database_path(path, production_database_path(root))) stop(
+  refuse <- function() stop(
     caller, " refuses to write to the published database (", path, "). ",
     "Use run_isolated_update(), which builds a candidate copy and promotes it. ",
     "The published database is untouched.", call. = FALSE
   )
+  # The layout test needs no root; the identity test needs a project root.
+  if (is_production_database_path(path)) refuse()
+  assert_project_root(root, caller, path)
+  if (is_production_database_path(path, production_database_path(root))) refuse()
   invisible(TRUE)
 }
 
@@ -695,7 +725,7 @@ with_candidate_release_pointer <- function(con, release_id, code, root = NULL) {
   # Without the root there is no configured production file to compare identity
   # with, and a published file reached under another name would pass the layout
   # test. So the root is required rather than optional.
-  assert_project_root(root, "with_candidate_release_pointer()")
+  assert_project_root(root, "with_candidate_release_pointer()", connection_database_path(con))
   if (is_production_database_path(connection_database_path(con), production_database_path(root))) stop(
     "The provisional validation window was opened on the published database (",
     connection_database_path(con), "). It runs only on a candidate copy; nothing was written.",
