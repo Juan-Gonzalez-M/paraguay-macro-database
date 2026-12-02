@@ -472,6 +472,36 @@ testthat::test_that("BY-1: a direct preflight call refuses production and a wron
   testthat::expect_length(list.files(store, pattern = "preflight", all.files = TRUE), 0L)
 })
 
+# BY-2. The preflight used to remove the target's write-ahead log before
+# installing its copy, so an interruption there lost committed changes. It now
+# never writes the target: the target and its log are left exactly as they were.
+testthat::test_that("BY-2: the preflight leaves the target's write-ahead log in place", {
+  root <- tempfile("sparse_guard_")
+  dir.create(root); ensure_dirs(root)
+  withr::defer(unlink(root, recursive = TRUE))
+  file.copy(file.path(project_test_root, "config"), root, recursive = TRUE)
+  live <- file.path(root, "database", "live.duckdb")
+  con <- connect_project_database(live)
+  initialize_database(con, root)
+  seed_first_vintage(con)
+  DBI::dbExecute(con, "CHECKPOINT")
+  DBI::dbExecute(con, "SET wal_autocheckpoint = '1GB'")
+  DBI::dbExecute(con, "DELETE FROM audit.schema_version WHERE version = 51")
+  # A target with committed changes still in its log: the files as they stand
+  # while the writer is open.
+  db_path <- file.path(root, "database", "guard.duckdb")
+  testthat::skip_if_not(file.exists(paste0(live, ".wal")))
+  file.copy(live, db_path)
+  file.copy(paste0(live, ".wal"), paste0(db_path, ".wal"))
+  DBI::dbDisconnect(con, shutdown = TRUE)
+  before <- digest::digest(file = db_path, algo = "sha256")
+  wal_before <- digest::digest(file = paste0(db_path, ".wal"), algo = "sha256")
+  preflight_reused_vintages_on_copy(root, db_path, tibble::tibble(source_id = "test", vintage_id = "test:v1"))
+  testthat::expect_true(file.exists(paste0(db_path, ".wal")))
+  testthat::expect_identical(digest::digest(file = paste0(db_path, ".wal"), algo = "sha256"), wal_before)
+  testthat::expect_identical(digest::digest(file = db_path, algo = "sha256"), before)
+})
+
 # The whole-statement write record is a table change, so it is a schema step:
 # a fresh database starts at 52 with the table, and a schema-51 database with
 # vintages already stored gains the table and the step, keeps its vintages, and
