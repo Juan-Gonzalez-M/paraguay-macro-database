@@ -817,12 +817,14 @@ assert_candidate_promotable <- function(candidate, build_id, attempt_id) {
     "SELECT count(*) AS n FROM audit.data_releases WHERE status = 'provisional' OR decided_by =",
     sql_string(PROVISIONAL_POINTER_MARK)
   ))$n[[1]]
-  if (nrow(active) != 1L || identical(active$promoted_by[[1]], PROVISIONAL_POINTER_MARK) ||
-      provisional > 0 || !identical(active$status[[1]], "accepted") ||
+  if (provisional > 0 || (nrow(active) && any(active$promoted_by %in% PROVISIONAL_POINTER_MARK))) stop(
+    "The candidate still carries a provisional pointer or decision from a validation window ",
+    "that never restored, so it must not be promoted. Production is untouched.", call. = FALSE
+  )
+  if (nrow(active) != 1L || !identical(active$status[[1]], "accepted") ||
       !identical(active$data_release_id[[1]], build_id)) stop(
-    "The candidate's active release is not ", build_id, " under an accepted decision ",
-    "(or it still carries a provisional pointer), so it must not be promoted. ",
-    "Production is untouched.", call. = FALSE
+    "The candidate's active release is not ", build_id, " under an accepted decision, ",
+    "so it must not be promoted. Production is untouched.", call. = FALSE
   )
   # An attempt without a start time sorts first, so it can never hide behind
   # the run's own.

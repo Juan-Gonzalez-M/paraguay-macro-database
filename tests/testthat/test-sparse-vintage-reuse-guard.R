@@ -264,7 +264,9 @@ testthat::test_that("the first vintage of its source passes, even when stored by
   # A peer at an unknown time makes "first" unknowable.
   register_vintage(con, "test:vx", "2026-05-15", NA)
   legacy_events(con, "test:vx", "2026-02-28", 46, "2026-05-15")
-  testthat::expect_error(assert_vintage_statement_complete(con, sparse_item("test:v1")), "order")
+  testthat::expect_error(
+    assert_vintage_statement_complete(con, sparse_item("test:v1")), "ingestion order .* is unknown"
+  )
 })
 
 testthat::test_that("BR-5: the writer checks the vintage before touching dim_series", {

@@ -425,11 +425,19 @@ testthat::test_that("a blocked candidate cannot be promoted through the atomic p
   record_data_release_decision(
     con, "release:bundle-x", "build:blocked", NA_character_, 30L, "blocked", 1L, 0L, "fixture"
   )
+  # BX-5. With a valid attempt for the blocked build, so that the refusal comes
+  # from the decision and not from the missing attempt.
+  DBI::dbWriteTable(con, DBI::Id(schema = "audit", table = "ingestion_run_attempts"), tibble::tibble(
+    attempt_id = "attempt:blocked", release_id = "release:bundle-x", started_at = Sys.time(),
+    finished_at = Sys.time(), status = "completed", source_count = 1L, error_count = 0L,
+    warning_count = 0L, build_id = "build:blocked"
+  ), append = TRUE)
   DBI::dbDisconnect(con, shutdown = TRUE)
   testthat::expect_error(publish_candidate_atomically(
     root, candidate, production, before,
-    list(build_id = "build:blocked", expected_sha256 = digest::digest(file = candidate, algo = "sha256"))
-  ), "must not be promoted")
+    list(build_id = "build:blocked", attempt_id = "attempt:blocked",
+         expected_sha256 = digest::digest(file = candidate, algo = "sha256"))
+  ), "is not build:blocked under an accepted decision")
   testthat::expect_identical(digest::digest(file = production, algo = "sha256"), before)
 })
 
@@ -457,11 +465,22 @@ testthat::test_that("a direct DBI commit during validation cannot affect product
   DBI::dbDisconnect(con, shutdown = TRUE)
   # ...and the copy that died mid-window, provisional pointer and all, is refused
   # whatever build it is claimed to be.
+  # BX-5. With a clean last attempt for the build, so that the refusal is the
+  # provisional pointer and not a missing attempt.
+  check <- DBI::dbConnect(duckdb::duckdb(), crashed)
+  DBI::dbWriteTable(check, DBI::Id(schema = "audit", table = "ingestion_run_attempts"), tibble::tibble(
+    attempt_id = "attempt:crashed", release_id = published$release_id, started_at = Sys.time(),
+    finished_at = Sys.time(), status = "completed", source_count = 1L, error_count = 0L,
+    warning_count = 0L, build_id = published$build_id
+  ), append = TRUE)
+  DBI::dbDisconnect(check, shutdown = TRUE)
+  crashed_attempt <- "attempt:crashed"
   for (build in c(published$build_id, paste0("provisional:", published$release_id))) {
     testthat::expect_error(publish_candidate_atomically(
       root, crashed, production, before,
-      list(build_id = build, expected_sha256 = digest::digest(file = crashed, algo = "sha256"))
-    ), "must not be promoted")
+      list(build_id = build, attempt_id = crashed_attempt,
+           expected_sha256 = digest::digest(file = crashed, algo = "sha256"))
+    ), "still carries a provisional pointer")
   }
   testthat::expect_identical(digest::digest(file = production, algo = "sha256"), before)
   testthat::expect_equal(published_value(production), 1)
