@@ -424,10 +424,17 @@ testthat::test_that("a blocked candidate cannot be promoted through the atomic p
   published_fixture_database(production, value = 1)
   before <- digest::digest(file = production, algo = "sha256")
   candidate <- promotion_candidate(root, production)
-  con <- DBI::dbConnect(duckdb::duckdb(), candidate)
+  # BZ-3. With the project's search path, as the pipeline opens it, so the
+  # unqualified write in record_data_release_decision() lands in audit.
+  con <- connect_project_database(candidate)
   record_data_release_decision(
     con, "release:bundle-x", "build:blocked", NA_character_, 30L, "blocked", 1L, 0L, "fixture"
   )
+  # BZ-3. The decision must be in audit.data_releases, where the promotion
+  # guard reads it; otherwise the refusal could come from a missing decision.
+  testthat::expect_identical(DBI::dbGetQuery(con, paste(
+    "SELECT status FROM audit.data_releases WHERE data_release_id = 'build:blocked'"
+  ))$status, "blocked")
   # BY-4. The pointer names the blocked build itself, so the blocked decision is
   # the only condition the candidate fails.
   DBI::dbExecute(con, paste(
