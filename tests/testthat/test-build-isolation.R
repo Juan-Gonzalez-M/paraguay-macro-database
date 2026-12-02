@@ -768,6 +768,48 @@ testthat::test_that("the guards refuse a registry directory and a target outside
   testthat::expect_identical(digest::digest(file = real, algo = "sha256"), before)
 })
 
+# CA-2. file_test("-f") is TRUE for /dev/null and other special files, so a
+# registry linked to a device passed as a project root, and a production path
+# linked to one skipped the bootstrap confinement. Both must now resolve to a
+# regular file by file type.
+testthat::test_that("the guards refuse a registry or production path that is a special file", {
+  testthat::skip_if_not(file.exists("/dev/null"))
+  root <- isolation_root()
+  store <- file.path(root, "store")
+  dir.create(store)
+  real <- file.path(store, "real_publication.duckdb")
+  published <- published_fixture_database(real, value = 1)
+  before <- digest::digest(file = real, algo = "sha256")
+  manifest <- tibble::tibble(source_id = "fixture", vintage_id = "fixture:v2")
+  # A root whose registry is a link to /dev/null, with a regular production file.
+  device_registry <- withr::local_tempdir()
+  ensure_dirs(device_registry)
+  dir.create(file.path(device_registry, "config"))
+  testthat::skip_if_not(file.symlink("/dev/null", file.path(device_registry, "config", "source_registry.csv")))
+  file.create(production_database_path(device_registry))
+  # A root with a regular registry whose production path links to /dev/null.
+  device_production <- withr::local_tempdir()
+  ensure_dirs(device_production)
+  dir.create(file.path(device_production, "config"))
+  file.copy(file.path(project_test_root, "config", "source_registry.csv"), file.path(device_production, "config"))
+  testthat::skip_if_not(file.symlink("/dev/null", production_database_path(device_production)))
+  con <- DBI::dbConnect(duckdb::duckdb(), real)
+  ran <- 0L
+  for (wrong in c(device_registry, device_production)) {
+    testthat::expect_error(
+      with_candidate_release_pointer(con, published$release_id, ran <- ran + 1L, root = wrong),
+      "requires the project root"
+    )
+  }
+  testthat::expect_identical(ran, 0L)
+  DBI::dbDisconnect(con, shutdown = TRUE)
+  for (wrong in c(device_registry, device_production)) testthat::expect_error(
+    run_manifest_pipeline(wrong, tibble::tibble(), manifest, db_path = real),
+    "requires the project root"
+  )
+  testthat::expect_identical(digest::digest(file = real, algo = "sha256"), before)
+})
+
 # BX-2. "Last attempt" rests on timestamps, and there is no persistent attempt
 # sequence. A tie used to be broken by the hash-derived attempt ID, and a failed
 # attempt whose clock went back sorted before the run's own; the decision's own

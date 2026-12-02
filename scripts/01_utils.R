@@ -583,11 +583,20 @@ PRODUCTION_DATABASE_FILE <- "paraguay_macro_pilot.duckdb"
 
 production_database_path <- function(root) file.path(root, "database", PRODUCTION_DATABASE_FILE)
 
+# A regular file by its type after following links. file_test("-f") is TRUE
+# for anything that is not a directory -- /dev/null and other devices, FIFOs,
+# sockets -- so it is not a test of a regular file.
+is_regular_file <- function(path) {
+  if (is.null(path) || length(path) != 1L || is.na(path) || !nzchar(path)) return(FALSE)
+  type <- tryCatch(as.character(fs::file_info(path, follow = TRUE)$type), error = function(e) NA_character_)
+  identical(type, "file")
+}
+
 # Two paths name the same file if they resolve to the same real path or, where
 # the platform reports it, share device and inode -- which also catches a hard
 # link, which no path comparison can see.
 same_database_file <- function(a, b) {
-  if (!isTRUE(file_test("-f", a)) || !isTRUE(file_test("-f", b))) return(FALSE)
+  if (!is_regular_file(a) || !is_regular_file(b)) return(FALSE)
   if (identical(normalizePath(a, winslash = "/", mustWork = TRUE),
                 normalizePath(b, winslash = "/", mustWork = TRUE))) return(TRUE)
   if (!requireNamespace("fs", quietly = TRUE)) return(FALSE)
@@ -616,8 +625,9 @@ is_production_database_path <- function(path, production = NULL) {
 # before it loads anything. Only such a root configures the production path
 # whose file identity the guards compare; for any other existing directory that
 # path names nothing, and the identity test would pass whatever the target.
-# The registry must be a regular file (file.exists() is TRUE for a directory).
-# The production path must resolve, through any links, to a regular file. When
+# The registry must be a regular file by type (file.exists() is TRUE for a
+# directory, file_test("-f") for /dev/null). The production path must resolve,
+# through any links, to a regular file by type. When
 # nothing exists there at all -- a dangling link or a directory is refused --
 # the root is bootstrapping its first build, and the target is then confined to
 # the root's own database/ directory, where run_isolated_update() and
@@ -631,11 +641,11 @@ assert_project_root <- function(root, caller, target = NULL) {
   )
   if (is.null(root) || length(root) != 1L || is.na(root) || !nzchar(root) ||
       !isTRUE(file_test("-d", root))) refuse("no such directory")
-  if (!isTRUE(file_test("-f", file.path(root, "config", "source_registry.csv")))) refuse(
+  if (!is_regular_file(file.path(root, "config", "source_registry.csv"))) refuse(
     "config/source_registry.csv is not a regular file"
   )
   production <- production_database_path(root)
-  if (isTRUE(file_test("-f", production))) return(invisible(TRUE))
+  if (is_regular_file(production)) return(invisible(TRUE))
   link <- Sys.readlink(production)
   if (file.exists(production) || (!is.na(link) && nzchar(link))) refuse(
     "its production path is not a regular file"
