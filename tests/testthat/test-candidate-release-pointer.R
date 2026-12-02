@@ -444,3 +444,62 @@ testthat::test_that("BK-1: the statistical screens judge the candidate", {
   testthat::expect_true("regular_period_gaps" %in% candidate_flags(con, "warning"))
   testthat::expect_identical(pointer_snapshot(con), before)
 })
+
+# BW-3. A provisional pointer found on disk re-entered the window without the
+# transaction check, so the body ran inside a caller's transaction; and a body
+# that opened a transaction and failed left the restore inside it, for a later
+# rollback to undo.
+testthat::test_that("BW-3: re-entry is checked for a transaction and must own the window", {
+  con <- pointer_fixture()
+  before <- pointer_snapshot(con)
+  ran <- FALSE
+  testthat::expect_error(with_candidate_release_pointer(con, "release:candidate", {
+    DBI::dbBegin(con)
+    tryCatch(
+      with_candidate_release_pointer(con, "release:candidate", ran <- TRUE),
+      finally = DBI::dbRollback(con)
+    )
+  }), "outside any transaction")
+  testthat::expect_false(ran)
+  testthat::expect_identical(pointer_snapshot(con), before)
+  # A provisional pointer that no open window owns -- left by a window that
+  # never restored -- is refused rather than re-entered.
+  DBI::dbExecute(con, paste(
+    "INSERT INTO audit.data_releases (data_release_id, source_bundle_id, build_id, status,",
+    "decided_at, decided_by) VALUES ('provisional:release:candidate', 'release:candidate',",
+    "'provisional:release:candidate', 'provisional', current_timestamp,",
+    "'provisional_candidate_validation')"
+  ))
+  DBI::dbExecute(con, "DELETE FROM audit.active_data_release")
+  DBI::dbExecute(con, paste(
+    "INSERT INTO audit.active_data_release VALUES (TRUE, 'provisional:release:candidate',",
+    "'release:candidate', current_timestamp, 'provisional_candidate_validation')"
+  ))
+  testthat::expect_error(
+    with_candidate_release_pointer(con, "release:candidate", ran <- TRUE),
+    "no open validation window"
+  )
+  testthat::expect_false(ran)
+})
+
+testthat::test_that("BW-3: a transaction the body leaves open is rolled back before the restore", {
+  con <- pointer_fixture()
+  before <- pointer_snapshot(con)
+  decisions <- DBI::dbGetQuery(con, "SELECT * FROM audit.data_releases ORDER BY 1")
+  testthat::expect_error(with_candidate_release_pointer(con, "release:candidate", {
+    DBI::dbBegin(con)
+    stop("validation failed inside its own transaction")
+  }), "inside its own transaction")
+  # Whatever the caller does with the connection next, the restore holds.
+  try(DBI::dbExecute(con, "ROLLBACK"), silent = TRUE)
+  testthat::expect_identical(pointer_snapshot(con), before)
+  testthat::expect_identical(DBI::dbGetQuery(con, "SELECT * FROM audit.data_releases ORDER BY 1"), decisions)
+  # On success with a transaction left open, the same, and the run is stopped.
+  testthat::expect_error(with_candidate_release_pointer(con, "release:candidate", {
+    DBI::dbBegin(con)
+    TRUE
+  }), "left a transaction open")
+  try(DBI::dbExecute(con, "ROLLBACK"), silent = TRUE)
+  testthat::expect_identical(pointer_snapshot(con), before)
+  testthat::expect_identical(DBI::dbGetQuery(con, "SELECT * FROM audit.data_releases ORDER BY 1"), decisions)
+})

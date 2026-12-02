@@ -641,6 +641,28 @@ candidate_pointer_row <- function(con) {
   ))
 }
 
+# The windows this session has open, by connection, so that only a nested call
+# inside a live window re-enters it.
+CANDIDATE_WINDOWS <- new.env(parent = emptyenv())
+
+register_candidate_window <- function(con, release_id) {
+  key <- paste0("w", length(ls(CANDIDATE_WINDOWS, all.names = TRUE)) + 1L, "_",
+                format(Sys.time(), "%OS6"))
+  assign(key, list(con = con, release_id = release_id), envir = CANDIDATE_WINDOWS)
+  key
+}
+
+unregister_candidate_window <- function(key) {
+  if (exists(key, envir = CANDIDATE_WINDOWS, inherits = FALSE)) rm(list = key, envir = CANDIDATE_WINDOWS)
+}
+
+candidate_window_open <- function(con, release_id) {
+  any(vapply(ls(CANDIDATE_WINDOWS, all.names = TRUE), function(key) {
+    window <- get(key, envir = CANDIDATE_WINDOWS, inherits = FALSE)
+    identical(window$con, con) && identical(window$release_id, release_id)
+  }, logical(1)))
+}
+
 with_candidate_release_pointer <- function(con, release_id, code, root = NULL) {
   if (is.null(release_id) || length(release_id) != 1L || is.na(release_id) ||
       !database_object_exists(con, "active_data_release") ||
@@ -654,23 +676,31 @@ with_candidate_release_pointer <- function(con, release_id, code, root = NULL) {
   )
   pointer <- project_qualified_name("active_data_release")
   decisions <- project_qualified_name("data_releases")
+  # The window has no transaction of its own and must not sit inside a
+  # caller's: a rollback by code inside it would discard the flags already
+  # raised and return later queries to the predecessor, and the exact restore
+  # would still pass. Probed on the connection itself, so a bare DBI
+  # transaction is caught as well as a project-registered one -- and before the
+  # re-entry below, which runs the body too.
+  if (project_transaction_open(con) || connection_transaction_open(con)) stop(
+    "with_candidate_release_pointer() must run outside any transaction; a transaction ",
+    "is already open on this connection. Nothing was written.", call. = FALSE
+  )
   saved <- candidate_pointer_row(con)
   if (nrow(saved) == 1L && identical(saved$promoted_by[[1]], PROVISIONAL_POINTER_MARK)) {
     if (!identical(saved$source_bundle_id[[1]], release_id)) stop(
       "A provisional pointer to ", saved$source_bundle_id[[1]], " is already open; ",
       "release ", release_id, " cannot be validated inside it.", call. = FALSE
     )
+    # Re-entry only into a window this session has open on this connection; a
+    # provisional pointer found on disk is a window that never restored.
+    if (!candidate_window_open(con, release_id)) stop(
+      "This database carries a provisional pointer to ", release_id, " that no open validation ",
+      "window on this connection owns: an earlier window never put the real pointer back. ",
+      "Discard this candidate and build a fresh one.", call. = FALSE
+    )
     return(force(code))
   }
-  # The window has no transaction of its own and must not sit inside a
-  # caller's: a rollback by code inside it would discard the flags already
-  # raised and return later queries to the predecessor, and the exact restore
-  # would still pass. Probed on the connection itself, so a bare DBI
-  # transaction is caught as well as a project-registered one.
-  if (project_transaction_open(con) || connection_transaction_open(con)) stop(
-    "with_candidate_release_pointer() must run outside any transaction; a transaction ",
-    "is already open on this connection. Nothing was written.", call. = FALSE
-  )
   provisional_id <- paste0("provisional:", release_id)
   # An ordinary row that happens to carry the provisional ID is not this
   # window's to insert over or to delete on the way out.
@@ -704,8 +734,21 @@ with_candidate_release_pointer <- function(con, release_id, code, root = NULL) {
       "AND status = 'provisional' AND decided_by =", sql_string(PROVISIONAL_POINTER_MARK)
     ))
   }
+  # Code inside may open a transaction and fail, or return, with it open; the
+  # restore would then run inside it and a later rollback would undo it. So any
+  # transaction left open is rolled back first.
+  roll_back_left_open <- function() {
+    if (!connection_transaction_open(con)) return(FALSE)
+    DBI::dbExecute(con, "ROLLBACK")
+    TRUE
+  }
   restored <- FALSE
-  on.exit(if (!restored) try(restore(), silent = TRUE), add = TRUE)
+  on.exit(if (!restored) try({
+    roll_back_left_open()
+    restore()
+  }, silent = TRUE), add = TRUE)
+  window_key <- register_candidate_window(con, release_id)
+  on.exit(unregister_candidate_window(window_key), add = TRUE)
   DBI::dbExecute(con, paste0(
     "INSERT INTO ", decisions, " (data_release_id, source_bundle_id, build_id, attempt_id, ",
     "status, decided_at, decided_by) VALUES (", sql_string(provisional_id), ", ",
@@ -719,8 +762,13 @@ with_candidate_release_pointer <- function(con, release_id, code, root = NULL) {
     sql_string(release_id), ", current_timestamp, ", sql_string(PROVISIONAL_POINTER_MARK), ")"
   ))
   result <- force(code)
+  left_open <- roll_back_left_open()
   restore()
   restored <- TRUE
+  if (left_open) stop(
+    "Candidate validation left a transaction open; it was rolled back and the real pointer ",
+    "restored, so this candidate must not be promoted.", call. = FALSE
+  )
   drift <- !identical(candidate_pointer_row(con), saved) || DBI::dbGetQuery(con, paste(
     "SELECT count(*) AS n FROM", decisions, "WHERE decided_by =", sql_string(PROVISIONAL_POINTER_MARK),
     "OR status = 'provisional'"
